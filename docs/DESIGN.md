@@ -79,6 +79,51 @@ for every new battle until you have answered its card.
 - Win: take the enemy capital, or hold about 78% of the territories (11 of 14, 16 of 20, 20 of 26) for 6 hours. Lose the same way. The 6 hours stand still while a town
   that would break the hold is being fought over. A capital nobody defends takes 4 hours to fall, and you are warned.
 
+
+## The air war (a choice for a new campaign, off at first)
+
+Off means nothing at all: the same worlds, the same battles, no button and no word about it. On, both sides have three things more, at the same prices and with the same chances.
+It is about seeing, like the rest of the game. It takes place on the world map and never on a battlefield.
+
+- **Long range drone** (110 points, one to start with). A task force of its own. It flies to any town in an hour and circles there until it is sent elsewhere. Within 24 km it sees every column and lorry on the
+  road, but only counts them, so lorries look like tanks. Men in houses it can only guess at. After two hours over a town it knows the runway there and every battery that has stood in the circle for an hour itself, in every town within its circle. That is good for six hours.
+  Two drones that take turns do not add up: the two hours are those of a drone that is there now. Every airfield and the capital keep one drone in the air. While its base is fought over it waits on the ground, and it is lost with the town when there is no other airfield.
+  What came free at the start, the drone and the Patriot, brings nothing back when it is sent home.
+- **Cruise missile** (110 points a shot, a button on the card of an enemy town). It hits what a drone has found: the dearest battery there, or the runway, which is then closed for eight hours. It flies for an hour, however far.
+  The capital and every airfield can each fire once in twelve hours, and nobody fires before hour 20. A battery that has driven off before the shot is not hit.
+- **Patriot** (180 points, one to start with). By itself it fires once at every missile for a town within 28 km (7 in 10), and once an hour at a drone there (3 in 10). It has to stand still and be out of battle.
+  Where it stands is the real choice: the ring covers less than half of our towns from the capital and two thirds from the best place. Whoever sees it fire knows where it stands for a day, and every ring says how old that news is. When one shows itself in a second town and could have driven there, the older mark goes. An air defence tank in the target town gets one more shot (35 in 100).
+- **Fair warning.** Before every missile there was a drone in plain sight for two hours. Guns that drive into its circle later have an hour before he can fire at them. The message comes once for a drone over a town, when he can fire within three hours, and says what it sees and how long it takes.
+  Before that, and when the same guns and runways were named in the last day, only the radio has it. When his missile is fired the clock goes back to normal speed. Every loss says what was hit, who lost it and why: no Patriot in reach, or which one missed.
+  What our own missile did we only learn when a drone or somebody of ours can see the town.
+- **Never men who can fight.** A missile hits a battery or a runway, nothing else. When a battle has begun there it comes down in open country. A battle feels the air war in three ways: guns that are gone, a runway that is closed
+  (no jet, no recon drone, no helicopters) and better reports beforehand.
+- **The enemy commander** sets aside a share of his income for missiles (12, 20 or 26% by level), 220 points at most. A new drone or Patriot he buys from his purse. His drone watches the town he wants next. When he can pay for a missile it looks for guns instead: where he knows of troops, near a town of his that was shelled, where guns stood before.
+  It moves on after four hours without any, and stays over guns until they are hit. He hits guns that no Patriot he knows of protects, closes a runway before he attacks, and with points for one and a half missiles also a runway from which something flies: a drone, helicopters, a transport, or jets for a battle. With a full allowance he tries his luck past one Patriot.
+  His own Patriot goes where it covers most of his guns. When a missile is nearly paid for, his other purchases wait for up to three hours. He does not dodge our drones.
+- Not in it, on purpose: strategic bombers, armed drones, flight paths by hand, missiles at men, houses or income. Fighters may come later.
+
+Measured on 26 December with whole wars and real battles, on Normal, on the normal map, 24 wars a line on the same seeds, for the simple player who leaves every battle to the lieutenant. An open war counts as half, and the error of every share is about 10 points.
+Without the air war he won 58%. With it 67% when he leaves it alone, and 56% when he uses it. A war took 142 to 160 hours. All of these are within chance of each other.
+The enemy fired 4.3 missiles a war at the player who leaves it alone and 2.8 at the one who uses it, 3 of these 48 wars had none, and there were about three warnings for a missile. He spends 12 to 13% of his income on it. This player hardly has guns, so four in five went at runways.
+A player who buys guns and leaves the air war alone was fired at 5.4 times a war, two in five times at his guns, and won 53% (16 wars). In quick wars without real battles Easy has about half as many missiles as Normal, and Hard about as many as Normal in a shorter war. Easy, Hard and the other maps were not measured with real battles.
+
+## The main menu
+Whoever opens the link has never seen the game, so the first page has a title, one line and a few large buttons, each with a sign and one short line. Somebody
+new sees New campaign and Single mission equally strong. Somebody with a save, or a mission left halfway, sees one strong button that goes on with it. The
+choices, the warnings and the help are on pages of their own in the same panel. The title, Back and Start keep their places, and no page is longer than
+the window at 1280x720. One line explains the choice under the mouse, or the last one made, instead of a text under each of them.
+The second click of a double click never presses anything on a page that has just come. Losing a long campaign is the worst that can happen here, so the last one
+replaced is always kept, and beside it the longest of those before it. The page says when a third one goes for good. A tab never writes over what another tab saved since.
+On a phone the first press on Start says that the game needs a computer with a mouse, and the second one goes on.
+How to play has two short groups, the battle first. A mission shows only that one, and drones are in it only with an air war.
+
+## Single missions
+One battle without a campaign, the quick way to try the game. The town, the land around it, the roads and the hour come from the dice, the rest from a few
+choices. The page shows our squads with their signs and his as empty frames: how many, never what. There a minute is a minute, so a night stays a night. Even means that both sides are worth the same in points. A weaker enemy has 0.7 of that, a stronger one 1.35. Measured with the lieutenant
+leading ours, 40 even battles each: attacking we win 48% of the small ones, 50% of the medium and 58% of the large, defending 68, 58 and 63%. In the
+middle they take 5 to 9 minutes at normal speed. Small ones against a weaker enemy are won 8 or 9 times in 10, against a stronger one 3 or 4 times.
+
 ## Battle layer
 
 A battle begins with a card on the world map: take command, spectate (the lieutenant fights, you watch), or auto-resolve (the
@@ -161,6 +206,8 @@ Undecided were 0 of 16, 7 of 48 and 2 of 32: both sides kept taking towns from e
 
 ## Help and shortcuts
 
+- The bar for placing squads begins with what wins this battle: "Take all three flags in 15 minutes", or "Hold one of the four flags for 20 minutes". The flags in the top bar say it again under the mouse.
+- The menu of the game has one height, so its buttons stand still whichever page is open.
 - **The Forces screen** (`B`, the points, Raise troops, Add squads) lies in the middle of the map and stops the clock. Left the task forces with Refill and Train, in the
   middle where troops come in and which ones, right the task force you are putting together. Nothing is paid before "Send for them", and then you see them travel.
   Marching has no buttons: click a task force, or several with Shift, and right click a town.
@@ -177,9 +224,11 @@ Undecided were 0 of 16, 7 of 48 and 2 of 32: both sides kept taking towns from e
 - Mistakes of the hand are forgiven: a click that slips a little is still a click, dragging a task force sends it, dragging
   anything else moves the map.
 - One task force or several: Shift click adds one, Shift drag draws a box, and a right click on a town sends all of them.
+- In an air war: `V` on the map selects the drone, again the next one. The card of every town he holds has the row Missile, always in the same place, with one line that says what the drones know. A dim button says why when it is clicked. Three tips come first, also for somebody who finished the others long ago.
 - `B` on the map opens the Forces screen. The clock stands still as long as it is open and goes on as it was.
 - A click that sends nobody says why, on the map and in the bar with the orders.
-- Cheats (top bar): points, support, seeing every enemy and so on, to try things out. Asked for "just for now".
+- Cheats (top bar): points, support, seeing every enemy and so on, to try things out. A choice at the start of a campaign, off at first, and it holds for all
+  of that campaign. A campaign from before that choice keeps its button. A single mission has none.
 
 ## The battle screen
 
@@ -207,6 +256,9 @@ At rest nothing covers the field except the top bar, a narrow rail of tiles on t
 - World scale is a printed topographic staff map on warm paper. Zooming in turns paper into real terrain.
 - **An enemy in sight** is found at a glance and stays calm: himself in his own clothes with one thin red line around him, faint grey steps behind who walks, and one dark plate with a red edge for each team with its sign and the number of men in sight. From far away he is a small plain red figure. Nothing red lies on the ground.
   He is seen from above, like everybody else, and he moves.
+- **Your own people** have a thin even line around their real shape too, pale and cool, calmer than the red one. Every man and the vehicle of a chosen squad have a thick yellow line, so you see who belongs to it across three houses or in the bushes; the squad under the mouse has a white one.
+  Under trees and in smoke the line is as faint as the man, the wounded have hardly any and the dead none. Each squad has one plate in the full colour of its task force: its sign, its number and a small arrow that points at it. The name and a stroke for every man come when it is the only one chosen or under the mouse.
+  Trouble hangs on the side of the plate, the bar at its foot only shows once somebody is missing. A plate hangs above its men, covers nobody and slides when it has to move. Close by it is a little smaller.
 - **What you believe** never moves. It is a pale figure drawn from the side, like the figure on a sign: standing, kneeling or lying, with the weapon he had. It stands where he was last seen, or loosely around the
   place of a report, duller when that place is uncertain, and fades as the news gets old. A noise is a small smudge with a question mark. The age stands beside it, the rest is under the mouse.
 - A shot from somebody unseen shows as a small red flash near the place he was reported, and the first metres of the tracer. It is a hint, not a position.
@@ -217,6 +269,8 @@ At rest nothing covers the field except the top bar, a narrow rail of tiles on t
 - Aircraft are true, not believed: everybody sees them, so they are drawn solid for both sides, with a shadow that tells how high they are.
   Fire you called for yourself shows as smoke above the roofs, also where nobody looks. What it did there you only learn by looking.
 - One yellow (`#ffd75e`) for what is selected, on every map and in every list. Squads carry the colour of their task force on their plate.
+- **In the air** everything is true, so it is drawn solid: a small aircraft that circles over a town, a dart on a rope of blue or red smoke with the time it still flies beside its target, the white streak of a Patriot, and a cross with the hours over a closed runway.
+  The circle of our drone shows only while it is chosen. All of it stands still with the clock, and with reduced motion nothing circles or flickers.
 - Lorries are army lorries: a boxy cab, a canvas cover on hoops, three axles. Ours are olive with a white star, his drab brown with a red mark. Air defence is a tracked gun carrier, a Gepard for us and a Shilka for him.
 - Interface: dark olive-charcoal panels, off-white text, hairline rules, condensed sans capitals for labels,
   monospace for radio traffic. No neon, no glow, no gradients on buttons, no emoji.

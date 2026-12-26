@@ -34,8 +34,9 @@ export function daylight(hour = 12) {
   return { x: Math.cos(an), y: Math.sin(an), len: v(4), shade: v(5), night: v(6), tint, css: `rgb(${tint.join(',')})` };
 }
 
-// The hour over a battle. While you command one the world clock runs at 0.4 of its pace, a fiftieth of an hour a second.
-export const battleHour = (spec, time = 0) => (spec && spec.hour !== undefined ? spec.hour : 12) + time * 0.02;
+// The hour over a battle. While you command one the world clock runs at 0.4 of its pace, a fiftieth of an hour a second. A single mission has no
+// campaign to keep up with, so there a minute is a minute and the night stays a night.
+export const battleHour = (spec, time = 0) => (spec && spec.hour !== undefined ? spec.hour : 12) + time * (spec && spec.minutes ? 1 / 3600 : 0.02);
 
 // ---------- palettes ----------
 const LAND = {

@@ -3,8 +3,17 @@
 import { h, setText, setClass, show, onPress, remember, recall } from './dom.js';
 import { icon } from './icons.js';
 import { tip } from './tooltip.js';
+import { isDrone, hasPatriot } from '../world/air.js';
 
 const mine = (log, ok) => (log || []).some(l => l.side === 'blue' && l.by !== 'ai' && ok(l.cmd)), did = type => s => mine(s.world.log, c => c.type === type);
+// The air war. It comes before everything else in the first campaign that has one.
+const sent = s => c => c.type === 'move' && [c.groupId, ...(c.groupIds || [])].some(id => { const g = id && s.world.group(id); return g && hasPatriot(g); });
+const pick = is => ({ text: 'Show me', run: ({ actions, state, say }) => { const g = state().world.groups.find(o => o.side === 'blue' && is(o)); if (g) actions.selectGroup(g.id); else say('We have none left.'); } });
+const SKY = [
+  { title: 'Your long range drone', text: 'Press V, then right click a town. It circles there and sees every column on the roads around it.', done: s => s.world.groups.some(g => g.side === 'blue' && g.post), next: 'Skip', go: pick(isDrone) },
+  { title: 'Your Patriot', text: 'It stops missiles and shoots at drones, in a ring of 28 km. Click its task force to see the ring. Drag it to where your guns are.', done: s => mine(s.world.log, sent(s)), next: 'Skip', go: pick(hasPatriot) },
+  { title: 'Cruise missiles', text: 'Keep an enemy town inside the circle of your drone for two hours. Then click that town and fire at its guns or its runway. The first one can go 20 hours after the start.', done: did('strike'), next: 'Done' },
+];
 const WORLD = [
   { title: 'Raise troops', text: 'Press B, or click your points at the top. Choose where they come in, click the units, then Send for them. Only missile teams and tanks stop a tank.', done: did('raise'), next: 'Skip', go: { text: 'Show me', run: ctx => ctx.raise(null, { fresh: true }) } },
   { title: 'Send them out', text: 'Drag a task force to a town. Or click it, then right click the town. Give several the same target and they arrive together. A town nobody defends is simply taken.', done: did('move'), next: 'Skip' },
@@ -30,11 +39,16 @@ const fought = world => world.groups.some(g => g.side === 'blue' && g.squads.som
 const hurt = world => world.groups.some(g => g.side === 'blue' && !g.inBattle && ((g.plan || []).length > g.squads.length || world.replaceCost(g.id) > 0));
 const onMap = s => s.mode === 'world' && !!s.world && !s.ended && !s.forces; // the Forces screen lies over it, and explains itself
 // key: where the browser remembers how far you were. Somebody may have finished one part and not yet seen another.
+// once: also for somebody whose tips are off, because he finished the others long ago. It goes first.
 const PARTS = [
   { key: 'guide', steps: WORLD, on: onMap },
   { key: 'coach', steps: BATTLE, on: s => s.mode === 'battle' && !!s.battle && s.battle.phase !== 'over' },
   { key: 'after', steps: AFTER, on: s => onMap(s) && fought(s.world) && hurt(s.world) },
+  { key: 'air', once: true, steps: SKY, on: s => onMap(s) && !!s.world.air },
 ];
+const GUIDE = 0, AIR = 3;
+
+const over = at => PARTS.every((p, i) => p.once || at[i] >= p.steps.length); // nothing left but what may never come
 
 const READ = 20; // seconds a tip in a running battle stays open, after that only its title does. A click on the title opens it again
 
@@ -53,21 +67,22 @@ export class Coach {
   put(i, at) { this.at[i] = at; remember(PARTS[i].key, at >= PARTS[i].steps.length ? 'done' : at); }
   advance() {
     this.settle = 0; this.unfold(); this.put(this.part, this.at[this.part] + 1);
-    if (PARTS.every((p, i) => this.at[i] >= p.steps.length)) this.finish();
+    if (over(this.at) && !PARTS[this.part].once) this.finish();
   }
   // No more of these. The tips of another part, such as your first battle, still come once. Everything at once goes off in the menu.
   finish() {
     if (this.part >= 0) this.put(this.part, PARTS[this.part].steps.length); show(this.el, false);
-    if (PARTS.every((p, i) => this.at[i] >= p.steps.length)) { this.off = true; if (this.actions.setTips) this.actions.setTips(false); }
+    if (this.part >= 0 && PARTS[this.part].once) this.put(GUIDE, WORLD.length); // the first steps would come up in the same place at once
+    if (over(this.at)) { this.off = true; if (this.actions.setTips) this.actions.setTips(false); }
   }
   // Switched on again in the menu: from the start, because whoever asks for tips wants to read them.
   switch(on) {
     if (on === this.tips) return; const before = this.tips; this.tips = on; this.off = !on;
-    if (on && before === false) PARTS.forEach((_, i) => this.put(i, 0));
+    if (on && before === false) PARTS.forEach((_, i) => this.put(i, 0)); else if (!on && before && !over(this.at)) this.put(AIR, SKY.length); // he switched them off himself, so those of the air war as well
   }
   slow(state, dt) {
     if (typeof state.tips === 'boolean') this.switch(state.tips);
-    this.part = this.off ? -1 : PARTS.findIndex((p, i) => this.at[i] < p.steps.length && p.on(state)); show(this.el, this.part >= 0); if (this.part < 0) return;
+    const now = (p, i) => (p.once || !this.off) && this.at[i] < p.steps.length && p.on(state); this.part = now(PARTS[AIR], AIR) ? AIR : PARTS.findIndex(now); show(this.el, this.part >= 0); if (this.part < 0) return;
     // In a battle that runs nobody has to press Next to get his field back. While it stands still, or while you place your squads, there is time to read.
     if (PARTS[this.part].key !== 'coach' || state.battle.phase !== 'live') this.unfold(); else if (!state.paused && (this.open += dt) > READ) this.unfold(false);
     // A step that is already done stays readable for a moment before the next one takes its place.

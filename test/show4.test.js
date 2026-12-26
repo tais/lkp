@@ -72,7 +72,7 @@ test('every column has a zone of its own, named after its task force', () => {
 });
 test('squads carry the colour of their task force, and only the chosen one is yellow', () => {
   const b = real({ attacker: 'blue' }), p = picture(b); for (const g of GROUPS) assert.ok(p.fills.includes(groupColor(g))); assert.ok(!p.strokes.includes(SELECTED)); assert.ok(!p.fills.includes(SELECTED));
-  const q = b.squadsOf('blue')[0], s = picture(b, { selected: new Set([q.id]) }); assert.ok(s.strokes.filter(k => k === SELECTED).length >= 2, 'brackets and plate'); const far = picture(b, { selected: new Set([q.id]) }, { xf: { ox: 500, oy: 300, scale: 1.2 } }); assert.ok(far.strokes.includes(SELECTED)); assert.ok(!picture(b, { groups: undefined }).fills.includes(groupColor(GROUPS[1])), 'blue when nobody says');
+  const q = b.squadsOf('blue')[0], s = picture(b, { selected: new Set([q.id]) }); assert.ok(s.strokes.filter(k => k === SELECTED).length >= 2, 'his plate and its arrow, the men have their line, see ours13'); const far = picture(b, { selected: new Set([q.id]) }, { xf: { ox: 500, oy: 300, scale: 1.2 } }); assert.ok(far.strokes.includes(SELECTED)); assert.ok(!picture(b, { groups: undefined }).fills.includes(groupColor(GROUPS[1])), 'blue when nobody says');
 });
 test('air defence and the command vehicle look like themselves, on the field and in a report', () => {
   assert.equal(symbolFor('aa'), 'aa'); assert.equal(symbolFor('cmdv'), 'cmdv'); for (const t in UNIT_TYPES) assert.ok(SYMBOLS[symbolFor(t)] && symbolFor(t) !== 'unknown', t); for (const t in UNIT_TYPES) if (UNIT_TYPES[t].vehicle) assert.ok(VEHICLE_SHAPE[t], `${t} has a shape of its own`);

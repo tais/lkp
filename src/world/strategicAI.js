@@ -1,10 +1,12 @@
 // The enemy high command. It thinks every half hour of world time, and only with what its own side knows:
 // its own groups, who owns which territory (that is public), and its own reports, with all their errors.
 // It acts through world.command() like any player and pays the same prices: his troops come by plane, ship and truck as well, his
-// columns attack together, and his guns shell a town now and then before they do.
-import { MAX_GROUP_SQUADS } from '../core/constants.js';
+// columns attack together, and his guns shell a town now and then before they do. In an air war he also has a drone, a Patriot and missiles.
+import { MAX_GROUP_SQUADS, other } from '../core/constants.js';
 import { clamp, lerp } from '../core/math.js';
 import { UNIT_TYPES, WORKS } from '../data/units.js';
+import { AIR, canStrike, coverKnown, hasPatriot, isDrone, known, sees } from './air.js';
+import { REACH } from './guns.js';
 import { squadValue, squadStrength } from './roster.js';
 import { fights } from './rules.js';
 import { loads, supplyOf } from './supply.js';
@@ -21,6 +23,7 @@ export function groupPower(g) { return g.squads.reduce((n, s) => n + (fights(s) 
 export const newMind = () => ({ nextThink: DAWN + 0.5, lastAttack: DAWN - 2, lastGrab: DAWN, focus: null, reserveId: null, orders: [], helped: {} });
 
 const WISH = { militia: 2.6, regular: 4, rpg: 2.1, mg: 1.7, technical: 1.5, mortar: 0.8, sniper: 0.7, command: 0.6, cmdv: 0.4, ifv: 0.5, tank: 0.15, battery: 1.1, aa: 1.2, rockets: 1.1, truck: 1.3 };
+const bound = g => (g.move ? g.move.path[g.move.path.length - 1] : g.territoryId); // where a group stands, or will
 const airborne = g => g.squads.length > 0 && g.squads.every(q => UNIT_TYPES[q.type].air); // helicopters by themselves: they stay on their airfield
 
 export function runStrategy(world, side) {
@@ -28,8 +31,9 @@ export function runStrategy(world, side) {
   sendDue(world, side, mind);
   if (world.time < mind.nextThink) return;
   mind.nextThink = world.time + 0.4 + world.rng.next() * 0.2;
-  const s = readMap(world, side, mind);
-  spend(s); tidyGroups(s); helpBattles(s); planAttack(s); grabOpenGround(s); guardFront(s); refit(s); massTroops(s); digIn(s); train(s); harass(s);
+  const s = readMap(world, side, mind), saves = airWar(world, side, mind, s);
+  if (!saves) spend(s); tidyGroups(s); helpBattles(s); planAttack(s); grabOpenGround(s); guardFront(s); refit(s); massTroops(s);
+  if (!saves) { digIn(s); train(s); harass(s); }
 }
 // Garrisons that stay somewhere dig in, the capital first and deepest. Only with money left over, one town at a time.
 function digIn(s) {
@@ -61,14 +65,14 @@ function readMap(world, side, mind) {
     const power = (r.power || 300) * clamp(1 - r.age / 26, 0.35, 1);
     if (r.to && r.age < 3) bump(coming, r.to, power); else bump(enemy, r.territoryId, power);
   }
-  const mine = world.groups.filter(g => g.side === side && !airborne(g)), planned = new Set(mind.orders.flatMap(o => o.groupIds || [o.groupId]));
+  const mine = world.groups.filter(g => g.side === side && !airborne(g) && !hasPatriot(g)), planned = new Set(mind.orders.flatMap(o => o.groupIds || [o.groupId]));
   const s = { world, side, mind, pressure, capital, enemy, coming, mine, scale: world.territories.length / SMALL };
   // Whoever stands in a town that is not ours yet is busy taking it. Calling him away would undo the whole march.
   s.free = mine.filter(g => !g.move && !g.next && !g.inBattle && !planned.has(g.id) && world.territory(g.territoryId).owner === side);
   if (!world.territory(capital).battleId && !coming.get(capital)) s.free = s.free.filter(g => !g.training); // who is in training finishes it, unless the capital is in danger
   s.isFront = id => world.territory(id).neighbors.some(n => world.territory(n).owner !== side);
-  s.guard = id => mine.filter(g => (g.move ? g.move.path[g.move.path.length - 1] : g.territoryId) === id && !g.retreating).reduce((n, g) => n + groupPower(g), 0);
-  s.crowd = id => mine.filter(g => (g.move ? g.move.path[g.move.path.length - 1] : g.territoryId) === id).length;
+  s.guard = id => mine.filter(g => bound(g) === id && !g.retreating).reduce((n, g) => n + groupPower(g), 0);
+  s.crowd = id => mine.filter(g => bound(g) === id).length;
   s.threat = id => (coming.get(id) || 0) * 1.1 + world.territory(id).neighbors.reduce((n, k) => n + (world.territory(k).owner === side ? 0 : (enemy.get(k) || 0) * 0.5), 0);
   s.need = id => s.threat(id) * lerp(0.75, 0.6, pressure) + (id === capital ? 180 : 0) - s.guard(id);
   // The reserve is whichever group stands nearest the capital. It only leaves to defend, until a fresh one takes its place.
@@ -82,6 +86,59 @@ const send = (s, g, to) => { const r = s.world.command(s.side, { type: 'move', g
 function march(s, g, to) {
   const way = s.world.route(s.side, g.territoryId, to); if (!way) return Infinity;
   return way.path.slice(0, -1).every(id => s.world.territory(id).owner === s.side && !s.world.territory(id).battleId) ? way.hours : Infinity;
+}
+
+// ---------- the air war ----------
+// By fixed rules in a fixed order: the best first, ties by id, no dice. It works for either side, so the lab can play ours with it.
+// mind.air is what he may spend on missiles. It is a counter and not a second purse: what he does not use, his troops have had. A new drone or a new Patriot comes out of the purse like any other unit.
+// Returns true when he wants something he may have and the purse is there within three hours. His troops, the digging and the training wait that long, or he would hardly ever fire.
+const SKY = { most: 220, left: 40, save: 3, stay: 12, better: 1.4, field: 100, capital: 60, again: 8, unseen: 24, ahead: 4, wait: 14, hunt: 4 };
+const gap = (a, b) => Math.hypot(a.x - b.x, a.y - b.y), first = list => list.sort((a, b) => b.v - a.v || (a.t.id < b.t.id ? -1 : 1))[0], price = q => UNIT_TYPES[q.type].cost;
+export function airWar(world, side, mind, s = world.air && readMap(world, side, mind)) {
+  if (!world.air) return false;
+  const now = world.time, foe = other(side), purse = world.sides[side], foes = world.held(foe), at = id => world.territory(id);
+  mind.air = Math.min(SKY.most, (mind.air || 0) + purse.income * (mind.share ?? world.terms.air) * (now - (mind.airAt ?? DAWN))); mind.airAt = now;
+  let saves = false;
+  const pay = (cost, cmd) => {
+    const short = cost + SKY.left - purse.points, shot = cmd.type === 'strike'; if (shot && mind.air < cost) return false; if (short > 0) { saves ||= short <= purse.income * SKY.save; return false; }
+    const done = world.command(side, { ...cmd, by: 'ai' }).ok; if (done && shot) mind.air -= cost; return done;
+  };
+  const has = type => [...world.groups, ...world.transports].some(o => o.side === side && o.squads.some(q => q.type === type));
+
+  // The Patriot goes where its ring covers most, but never alone into the front line.
+  const guns = s.mine.flatMap(g => g.squads.filter(q => q.type === 'battery' || q.type === 'rockets').map(q => ({ t: at(bound(g)), v: price(q) })));
+  const quiet = t => t.owner === side && t.supplied && !t.battleId && !s.coming.get(t.id) && (!s.isFront(t.id) || s.mine.some(g => !g.move && g.territoryId === t.id && world.fighters(g)));
+  const covers = t => guns.reduce((n, q) => n + (gap(q.t, t) <= AIR.ring ? q.v * (sees(world, foe, q.t) ? 2 : 1) : 0), 0) + world.held(side).reduce((n, q) => n + (gap(q, t) > AIR.ring ? 0 : world.landing(q.id) === 'air' ? SKY.field : q.id === s.capital ? SKY.capital : 0), 0);
+  const shield = world.groups.find(g => g.side === side && hasPatriot(g) && !g.move && !g.next && !g.inBattle && !g.retreating);
+  if (shield && now - (mind.shieldAt ?? -99) >= SKY.stay) {
+    const here = at(shield.territoryId), worth = quiet(here) ? covers(here) : 0, to = first(world.held(side).filter(t => t !== here && quiet(t)).map(t => ({ t, v: covers(t) })).filter(e => e.v > 0 && e.v >= worth * SKY.better && march(s, shield, e.t.id) < Infinity));
+    if (to && world.command(side, { type: 'move', groupId: shield.id, to: to.t.id, by: 'ai' }).ok) mind.shieldAt = now;
+  }
+
+  // One drone and one Patriot, never a second.
+  const buy = (type, value) => { const site = first(world.landingSites(side).filter(t => world.canLand(t.id, type) && !s.coming.get(t.id)).map(t => ({ t, v: value(t) }))); return !!site && pay(UNIT_TYPES[type].cost, { type: 'raise', siteId: site.t.id, units: [type] }); };
+  if (has('uav')) delete mind.blindAt; else mind.blindAt ??= now;
+  if (mind.blindAt !== undefined && now - mind.blindAt >= SKY.again) buy('uav', t => (world.landing(t.id) === 'air' ? 1e5 : 0) - gap(t, at(s.capital))); else if (!has('patriot')) buy('patriot', covers);
+
+  // The drone looks at the next target of his columns, or, when he can pay for a missile, for something to hit: guns stand where troops are, within reach of a town of his that was shelled, and where they stood before. It stays over guns
+  // until they are hit, but not for ever, and leaves at once when it was shot at.
+  const goals = [...mind.orders.map(o => ({ to: o.to, h: Math.max(0, o.at - now) + Math.max(0, ...(o.groupIds || [o.groupId]).map(id => world.group(id)).filter(Boolean).map(g => (world.route(side, g.territoryId, o.to) || { hours: 0 }).hours)) })), ...s.mine.filter(g => g.move && !g.retreating).map(g => ({ to: bound(g), h: world.eta(g.id) }))].filter(o => at(o.to).owner === foe).sort((a, b) => a.h - b.h || (a.to < b.to ? -1 : 1));
+  const danger = t => coverKnown(world, t.id, side), book = t => known(world, side, t.id) || { guns: [] }, eye = world.groups.find(g => g.side === side && isDrone(g)), looked = mind.looked ||= {}, stood = mind.stood ||= {}, heard = mind.heard ||= {};
+  for (const t of foes) { if (sees(world, side, t)) looked[t.id] = now; if (book(t).guns.length) stood[t.id] = now; else if (book(t).age < 0.2) delete stood[t.id]; } for (const h of world.shellings) if (h.side === foe) heard[h.territoryId] = now;
+  const over = eye && eye.post, shot = over && danger(at(over.to)).some(id => world.air.fired[side][id] >= over.at), rich = now - DAWN >= world.terms.probes - 4 && mind.air >= AIR.price * 0.7, prey = over && foes.some(t => gap(t, at(over.to)) <= AIR.sight && book(t).guns.length && !danger(t).length);
+  if (eye && (!over || shot || now >= over.at - AIR.fly + (!rich ? SKY.again : prey ? SKY.wait : SKY.hunt))) {
+    const likely = q => (s.enemy.get(q.id) ? 1 : 0) + (now - (stood[q.id] ?? -99) < SKY.unseen ? 2 : 0) + (Object.keys(heard).some(id => now - heard[id] < SKY.unseen && gap(at(id), q) <= REACH.guns) ? 1 : 0);
+    const score = t => { const ring = foes.filter(q => gap(q, t) <= AIR.sight); return (t.id === mind.focus ? 3 : ring.some(q => q.id === mind.focus) ? 2 : 0) + (ring.some(q => world.landing(q.id) === 'air' && !(book(q).age < SKY.hunt)) ? 2 : 0) + ring.filter(q => now - (looked[q.id] ?? -99) >= SKY.unseen).length + (rich ? ring.filter(q => now - (looked[q.id] ?? -99) >= SKY.again).reduce((n, q) => n + likely(q), 0) : 0) - (danger(t).length ? 6 : 0); };
+    const to = (rich ? [] : goals).map(o => at(o.to)).find(t => !danger(t).length) || (first(foes.map(t => ({ t, v: score(t) }))) || {}).t; if (to && !(over && over.to === to.id)) world.command(side, { type: 'move', groupId: eye.id, to: to.id, by: 'ai' });
+  }
+
+  // Missiles, one at a time: the dearest battery that no Patriot he knows of protects, then a runway just before he attacks. With plenty to spend also a runway from which something flies: a drone, helicopters, a transport, or the jets for a battle that goes on. When the allowance is full and grows no more, he tries his luck past one Patriot as well.
+  if (now - DAWN < world.terms.probes) return saves;
+  const fire = (t, aim) => canStrike(world, t.id, aim, side).from && pay(AIR.price, { type: 'strike', territoryId: t.id, aim }), not = h => t => !goals.some(o => o.to === t.id && o.h <= h), plenty = mind.air >= AIR.price * 1.5, full = mind.air >= SKY.most;
+  const middle = at(goals.length ? goals[0].to : s.capital), runway = good => foes.filter(t => book(t).runway && !book(t).closed && good(t)).sort((a, b) => gap(a, middle) - gap(b, middle) || (a.id < b.id ? -1 : 1)).some(t => fire(t, 'runway'));
+  const strike = most => foes.filter(not(AIR.flight)).filter(t => book(t).guns.length && danger(t).length <= most).map(t => ({ t, v: Math.max(...book(t).guns.map(price)) * (1 - AIR.stop) ** danger(t).length })).sort((a, b) => b.v - a.v || (a.t.id < b.t.id ? -1 : 1)).some(e => fire(e.t, 'guns'));
+  if (strike(0) || (goals.length && goals[0].h <= SKY.ahead && runway(not(Infinity))) || (full && strike(1)) || (plenty && runway(t => not(Infinity)(t) && danger(t).length <= (full ? 1 : 0) && (book(t).busy || world.battles.length > 0)))) return false;
+  return saves;
 }
 
 // ---------- spending ----------

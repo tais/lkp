@@ -8,9 +8,11 @@ import { SELECTED, groupColor } from '../core/constants.js';
 import { UNIT_TYPES } from '../data/units.js';
 import { squadStrength } from '../world/roster.js';
 import { REACH } from '../world/guns.js';
+import { AIR, closed, hasPatriot, isDrone } from '../world/air.js';
 import { calmMotion } from './camera.js';
 import { paintLorry, drawDust, drawPlane, drawShip, LORRY_W, LORRY_H } from './lorry.js';
 import { lorrySign } from './sprites.js';
+import { drawSkyOver, drawSkyUnder, skyOf, undecided } from './skyLayer.js';
 import { pencilLine, pencilCircle, pencilText, pencilArrowHead, RED_PENCIL, BLUE_PENCIL, HAND_FONT } from './pencil.js';
 import { PAPER, INK, PRINT, DEEP, signScale, nameWidth, nameDrop, plateAt, worksRadius, placesOf, placeSpot, berth } from './places.js';
 
@@ -225,6 +227,7 @@ export class ForceLayer {
       const t = town(s.territoryId); if (!t || off(X(t.x), Y(t.y))) continue; const low = drop.get(t.id);
       note(`s${s.id}`, X(t.x), Y(t.y), `under fire, ${short(s.left)}`, [[0, low + 16], [66, 10], [-66, 10], [66, -16], [-66, -16], [0, -44]], { color: s.side === 'blue' ? '#1d5fae' : '#b93522' });
     }
+    for (const m of skyOf(world).missiles) { const t = town(m.to); if ((!m.end || undecided(world, m.to)) && t && !off(X(t.x), Y(t.y))) note(`m${m.id}`, X(t.x), Y(t.y), short(m.left), [[58, -10], [-58, -10], [62, 4], [-62, 4], [76, -14], [-76, -14], [0, drop.get(t.id) + 17], [0, -46]], { size: 14.5, icon: 'dart', color: m.side === 'blue' ? '#1d5fae' : '#b93522' }); }
   }
   transports(world, camera, items, taken, { X, Y, S, off, room, settle }) {
     const all = typeof world.transportsFor === 'function' ? world.transportsFor('blue') : list(world.transports).filter(t => t.side === 'blue' || t.seen);
@@ -289,6 +292,8 @@ export class ForceLayer {
     const g = near('group'); if (g) return { kind: 'group', id: g.id };
     const r = near('report'); return r ? { kind: 'territory', id: r.report.territoryId, reportId: r.id } : null;
   }
+  // Our drone where it flies, as drawn last: { id, to }. It moves, so the town under it and the counters come first.
+  droneAt(sx, sy) { return list(this.wings).find(q => dist(sx, sy, q.x, q.y) < q.r) || null; }
   // Our own groups whose counter touches a box on the screen, for choosing several at once.
   groupsIn(x0, y0, x1, y1, camera, world) {
     const q = { x0: Math.min(x0, x1), y0: Math.min(y0, y1), x1: Math.max(x0, x1), y1: Math.max(y0, y1) }; return this.layout(camera, world, 0).filter(i => i.kind === 'group' && overlap(q, i.box) > 0).map(i => i.id);
@@ -300,8 +305,8 @@ export class ForceLayer {
     ctx.font = `600 12.5px ${CAPS}`; this.letter = ctx.measureText('Harbour Summit').width / 14 + 0.3; // how wide the names over the counters are here
     const items = this.layout(camera, world, dt || 1e-6, view), base = ctx.globalAlpha * alpha, hover = view.hover || null; if (base < 0.01) { if (signs) signs(); if (names) names(); return; }
     const X = x => (x - camera.x) * camera.zoom + camera.w / 2, Y = y => (y - camera.y) * camera.zoom + camera.h / 2, screen = pts => pts.map(p => [X(p[0]), Y(p[1])]), of = kind => items.filter(i => i.kind === kind);
-    this.ground = ground; this.base = base; this.towns = new Map(list(world.territories).map(t => [t.id, { t, x: X(t.x), y: Y(t.y) }])); ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    if (!ground && camera.zoom < 4) this.reach(ctx, world, view, camera, X, Y, time);
+    this.ground = ground; this.base = base; this.short = short; this.towns = new Map(list(world.territories).map(t => [t.id, { t, x: X(t.x), y: Y(t.y) }])); ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const sky = { world, view, time, camera, X, Y }; ctx.globalAlpha = base; drawSkyUnder(ctx, this, sky); if (!ground && camera.zoom < 4) this.reach(ctx, world, view, camera, X, Y, time);
     for (const i of of('transport')) this.lane(ctx, i, world, camera, screen);
     // Where our groups are going: everybody in his own colour, a joint attack in one, the chosen ones on top.
     const going = of('group').filter(i => i.group.move), over = i => hover && hover.kind === 'group' && hover.id === i.id;
@@ -320,7 +325,7 @@ export class ForceLayer {
     for (const [id, r] of this.wheels) if (time - r.at > 5 || time < r.at) this.wheels.delete(id);
     const pointed = hover && hover.kind === 'group' && items.find(i => i.kind === 'group' && i.id === hover.id); for (const i of of('group').sort((a, b) => a.on - b.on)) this.counter(ctx, i, view, hover, pointed);
     for (const i of of('battle')) this.battle(ctx, i, world, view, time, hover);
-    for (const i of of('note')) this.note(ctx, i);
+    for (const i of of('note')) this.note(ctx, i); ctx.globalAlpha = base; drawSkyOver(ctx, this, sky);
     if (this.tip) this.plate(ctx, this.tip, camera); this.tip = null;
     ctx.restore();
   }
@@ -332,7 +337,9 @@ export class ForceLayer {
   }
   note(ctx, i) {
     const pale = this.ground, halo = pale ? 'rgba(20,24,18,0.72)' : HALO, color = pale ? (i.color === '#b93522' ? '#ff8d78' : '#b7d6f6') : i.color; ctx.globalAlpha = this.base; let x = i.x;
-    if (i.icon) { // a clock face: they arrive together
+    if (i.icon === 'dart') { // a missile, and how long it still flies
+      ctx.font = `${i.size}px ${HAND_FONT}`; const w = 7 * this.S, cx = i.x - ctx.measureText(i.text).width / 2 - 3 * this.S; x += 9 * this.S; ctx.lineJoin = 'round'; ctx.beginPath(); for (const [a, b] of [[1, -0.5], [0.42, -0.42], [-0.1, -0.9], [-0.28, -0.72], [0.02, -0.02], [-0.62, 0.34], [-0.95, 0.24], [-0.7, 0.62], [-0.62, 1], [-0.4, 0.62], [0.24, 0.26], [0.66, 0.8], [0.82, 0.62], [0.6, -0.02]]) ctx.lineTo(cx + a * w, i.y + b * w); ctx.closePath(); ctx.strokeStyle = halo; ctx.lineWidth = 3; ctx.stroke(); ctx.fillStyle = color; ctx.fill();
+    } else if (i.icon) { // a clock face: they arrive together
       ctx.font = `${i.size}px ${HAND_FONT}`; const r = 5.6 * this.S, cx = i.x - ctx.measureText(i.text).width / 2 - 2 * this.S; x += 8 * this.S; ctx.fillStyle = pale ? 'rgba(20,24,18,0.8)' : '#f6f1e2'; ctx.strokeStyle = color; ctx.lineWidth = 1.7; ctx.beginPath(); ctx.arc(cx, i.y, r, 0, TAU); ctx.fill(); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(cx, i.y - r * 0.6); ctx.lineTo(cx, i.y); ctx.lineTo(cx + r * 0.5, i.y + r * 0.2); ctx.stroke();
     }
@@ -340,18 +347,19 @@ export class ForceLayer {
   }
   // How far the guns, rockets and helicopters of the chosen task force reach, and who can fire at the chosen town.
   reach(ctx, world, view, camera, X, Y, time) {
-    const ink = '#2f5f96', halo = 'rgba(240,233,216,0.8)', S = this.S, town = id => { const q = this.towns.get(id); return q && q.t; }; ctx.globalAlpha = this.base; const rings = [];
-    for (const g of list(world.groups)) if (this.chosen.has(g.id)) for (const [type, far, text] of [['battery', REACH.guns, 'guns'], ['rockets', REACH.rockets, 'rockets'], ['gunship', REACH.gunships, 'helicopters']]) {
+    const ink = '#2f5f96', halo = 'rgba(240,233,216,0.8)', S = this.S, town = id => { const q = this.towns.get(id); return q && q.t; }; ctx.globalAlpha = this.base; const rings = [], mine = list(world.groups).filter(g => this.chosen.has(g.id));
+    if (mine.some(isDrone)) for (const p of skyOf(world).patriots) { const t = town(p.territoryId); rings.push({ t, far: AIR.ring, alpha: lerp(0.9, 0.5, smooth(1, 14, p.age)), text: `Patriot at ${t.name}${p.age >= 1 ? `, ${short(p.age)} ago` : ''}`, ink: RED_PENCIL }); } // what our drone had better stay out of, as far as we know it
+    for (const g of mine) for (const [type, far, text] of [['battery', REACH.guns, 'guns'], ['rockets', REACH.rockets, 'rockets'], ['gunship', REACH.gunships, 'helicopters'], ['patriot', AIR.ring, 'Patriots']]) {
       if (!list(g.squads).some(s => s.type === type)) continue; const flies = t => type !== 'gunship' || t.capital || t.kind === 'airfield';
       // Pointing at another town shows what they would reach from there.
       const goal = view.hover && view.hover.kind === 'territory' && view.hover.id !== g.territoryId ? town(view.hover.id) : town(goalOf(g)), here = town(g.territoryId);
       if (!g.move && here && flies(here)) rings.push({ t: here, far, alpha: goal ? 0.45 : 1, text: `${text} reach this far` }); if (goal && flies(goal)) rings.push({ t: goal, far, alpha: 1, text: `${text} from ${goal.name}` });
     }
     const drawn = new Set(); for (const q of rings) {
-      const key = `${q.t.id}${q.far}`; if (drawn.has(key)) continue; drawn.add(key); const x = X(q.t.x), y = Y(q.t.y), r = q.far * camera.zoom; pencilCircle(ctx, x, y, r, { color: ink, seed: 'guns', width: 2.2, wobble: 1.5, dash: [12, 9], halo, alpha: q.alpha });
+      const key = `${q.t.id}${q.far}${q.ink || ''}`; if (drawn.has(key)) continue; drawn.add(key); const x = X(q.t.x), y = Y(q.t.y), r = q.far * camera.zoom; pencilCircle(ctx, x, y, r, { color: q.ink || ink, seed: 'guns', width: 2.2, wobble: 1.5, dash: [12, 9], halo, alpha: q.alpha });
       let best = null, cost = Infinity; const w = q.text.length * 6.6 * S; // the note stands on the ring where there is nothing else
-      for (let i = 0; i < 16; i++) { const a = -Math.PI / 2 + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * TAU / 16, nx = x + Math.cos(a) * r, ny = y + Math.sin(a) * r, b = boxAt(nx, ny, w, 16 * S); if (nx < w / 2 + 6 || ny < 16 || nx > camera.w - w / 2 - 6 || ny > camera.h - 16) continue; let c = i * 40; for (const o of this.taken) c += overlap(b, o) * o.k; if (c < cost) { cost = c; best = [nx, ny]; } }
-      if (best) { this.taken.push(boxAt(...best, w, 16 * S)); pencilText(ctx, q.text, best[0], best[1], { color: ink, size: 14 * S, halo: HALO, align: 'center', rot: 0, alpha: q.alpha }); }
+      for (let i = 0; i < 16; i++) { const a = -Math.PI / 2 + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * TAU / 16, nx = x + Math.cos(a) * r, ny = y + Math.sin(a) * r, b = boxAt(nx, ny, w, 16 * S); if (nx < w / 2 + 6 || ny < 16 || nx > camera.w - w / 2 - 6 || ny > camera.h - 16) continue; let c = i * 40; for (const o of this.taken) c += overlap(b, o) * o.k; for (const o of list(view.panels)) c += overlap(b, o) * 9; if (c < cost) { cost = c; best = [nx, ny]; } }
+      if (best) { this.taken.push(boxAt(...best, w, 16 * S)); pencilText(ctx, q.text, best[0], best[1], { color: q.ink ? '#b93522' : ink, size: 14 * S, halo: HALO, align: 'center', rot: 0, alpha: q.alpha }); }
     }
     const to = town(view.selectedTerritory); if (!to || typeof world.fireSupport !== 'function') return;
     if (!this.fire || this.fire.id !== to.id || Math.abs(time - this.fire.at) > 0.5) { const f = world.fireSupport(to.id, 'blue') || {}; this.fire = { id: to.id, at: time, from: [...new Set([...list(f.guns), ...list(f.rockets), ...list(f.gunships)].filter(q => !q.resting).map(q => q.territoryId))] }; }
@@ -368,10 +376,10 @@ export class ForceLayer {
   }
   // With task forces chosen, pointing at a territory shows the roads they would take and how long the last one needs.
   preview(ctx, camera, world, view, screen, X, Y) {
-    const h = view.goal ? { id: view.goal } : view.hover; this.plans ||= new Map(); if (!h || h.kind === 'group' || typeof world.route !== 'function' || !this.chosen.size) return; let slow = null;
+    const h = view.goal ? { id: view.goal } : view.hover; this.plans ||= new Map(); this.watched(ctx, camera, world, view, X, Y); if (!h || h.kind === 'group' || typeof world.route !== 'function' || !this.chosen.size) return; let slow = null;
     const lay = list(world.territories).map(t => (t.owner || '-')[0] + (t.battleId ? 1 : 0)).join('');
     for (const g of list(world.groups)) {
-      if (!this.chosen.has(g.id) || g.side !== 'blue' || g.inBattle || g.retreating) continue; const from = g.move && g.move.progress > 0 ? g.move.to : g.territoryId, last = goalOf(g) || g.territoryId; if (h.id === last || h.id === from) continue;
+      if (!this.chosen.has(g.id) || g.side !== 'blue' || g.inBattle || g.retreating || isDrone(g)) continue; const from = g.move && g.move.progress > 0 ? g.move.to : g.territoryId, last = goalOf(g) || g.territoryId; if (h.id === last || h.id === from) continue;
       const key = `${from}>${h.id}|${lay}`; let plan = this.plans.get(key); if (plan === undefined) { if (this.plans.size > 40) this.plans.clear(); this.plans.set(key, plan = world.route('blue', from, h.id)); }
       if (!plan || !plan.path.length) continue; const pts = roadThrough(world, [from, ...plan.path]); if (pts.length < 2) continue;
       this.arrow(ctx, screen(pts), { color: SELECTED, seed: 77, width: 2.8, alpha: 0.9, dash: [9, 7], camera, strong: true, to: h.id }); if (!g.move && (!slow || plan.hours > slow.hours)) slow = { hours: plan.hours, pts };
@@ -380,6 +388,16 @@ export class ForceLayer {
     const S = this.S, names = list(world.territories).map(t => boxAt(X(t.x), Y(t.y) + nameDrop(t) * S, nameWidth(t) * S, 18 * S)), text = short(slow.hours), W = text.length * 7 * S; let best = null, cost = Infinity;
     for (const f of [0.72, 0.6, 0.5, 0.4, 0.3]) for (const [dx, dy] of [[22, -16], [22, 16], [-22, -16], [-22, 16]]) { const p = slow.pts[Math.floor((slow.pts.length - 1) * f)], q = boxAt(X(p[0]) + dx * S, Y(p[1]) + dy * S, W, 17 * S); let c = Math.abs(f - 0.72) * 50; for (const o of names) c += overlap(q, o); if (c < cost) { cost = c; best = [X(p[0]) + dx * S, Y(p[1]) + dy * S]; } }
     pencilText(ctx, text, best[0], best[1], { color: this.ground ? '#ffe9a3' : INK, size: 15 * S, align: 'center', rot: 0, halo: this.ground ? 'rgba(20,24,18,0.7)' : HALO });
+  }
+
+  // With a drone chosen, what it would see from the town under the mouse goes along with the mouse. No road: it flies there in an hour, wherever it is.
+  watched(ctx, camera, world, view, X, Y) {
+    const g = world.air && list(world.groups).find(q => this.chosen.has(q.id) && isDrone(q)), q = g && !this.ground && camera.zoom < 4 && this.towns.get(view.goal), S = this.S; if (!q || g.inBattle || (g.post && g.post.to === q.t.id)) { this.eye = null; return; }
+    const e = this.eye ||= { x: q.t.x, y: q.t.y }, k = calmMotion() ? 1 : 0.3; e.x += (q.t.x - e.x) * k; e.y += (q.t.y - e.y) * k; ctx.globalAlpha = this.base; pencilCircle(ctx, X(e.x), Y(e.y), AIR.sight * camera.zoom, { color: '#2f5f96', seed: 'eye', width: 2.4, wobble: 1.4, dash: [12, 9], halo: 'rgba(240,233,216,0.8)' });
+    for (const o of list(world.territories)) if (o.owner === 'red' && dist(o.x, o.y, q.t.x, q.t.y) <= AIR.sight) pencilCircle(ctx, X(o.x), Y(o.y), 24 * S, { color: '#2f5f96', seed: o.id, width: 2.2, wobble: 1.2, halo: 'rgba(240,233,216,0.8)' }); // the towns it would look into
+    const wait = closed(world, g.territoryId), text = `Drone, ${wait ? short(wait + AIR.fly) : 'an hour'}`, W = text.length * 7.4 * S, H = 18 * S; let best = null, cost = Infinity; // beside the town, where nothing else is written
+    for (const [i, [a, b]] of [[1, -14], [-1, -14], [1, 10], [-1, 10], [1, -34], [-1, -34], [0, 44], [0, 60]].entries()) { const x = q.x + a * (W / 2 + 22 * S), y = q.y + b * S, box = boxAt(x, y, W, H); let c = i * 25 + (x < W / 2 || x > camera.w - W / 2 ? 9e3 : 0); for (const o of this.taken) c += overlap(box, o) * o.k; for (const o of list(view.panels)) c += overlap(box, o) * 9; if (c < cost) { cost = c; best = [x, y]; } }
+    pencilText(ctx, text, ...best, { color: '#1d5fae', size: 15.5 * S, align: 'center', rot: 0, halo: HALO });
   }
 
   // Red pencil: what we have been told about the enemy, fading as it ages.
@@ -411,7 +429,7 @@ export class ForceLayer {
   }
   // Our own groups: a printed counter with the usual signs, in the colour of the task force.
   counter(ctx, i, view, hover, pointed) {
-    const g = i.group, S = this.S, { x, y, w, h, on } = i, over = hover && hover.kind === 'group' && hover.id === g.id, squads = list(g.squads), color = groupColor(g), l = x - w / 2, t = y - h / 2; ctx.globalAlpha = this.base;
+    const g = i.group, S = this.S, { x, y, w, h, on } = i, over = hover && hover.kind === 'group' && hover.id === g.id, squads = list(g.squads), color = groupColor(g), l = x - w / 2, t = y - h / 2; ctx.globalAlpha = this.base * (!on && !over && list(this.wings).some(q => q.id === g.id) ? 0.55 : 1); // pale: this drone is in the air
     const frame = (m, c) => { ctx.fillStyle = c; ctx.fillRect(l - m, t - m, w + 2 * m, h + 2 * m + 6.4 * S); };
     ctx.fillStyle = 'rgba(28,31,26,0.28)'; ctx.fillRect(l + 1.5, t + 2, w, h + 7 * S);
     if (on) { frame(6.2, INK); frame(5, SELECTED); frame(1.8, INK); } else if (over) { frame(4.4, INK); frame(3.2, PAPER); frame(1.4, INK); } else { frame(2.4, 'rgba(240,233,216,0.9)'); frame(1.3, INK); }
@@ -419,8 +437,9 @@ export class ForceLayer {
     // crossed belts for people on foot, a track for armour, a dot for guns that stand alone, a lorry for those who only carry, a helicopter for those who only fly
     const lorries = squads.filter(s => s.type === 'truck').length, armour = squads.filter(s => (UNIT_TYPES[s.type] || {}).kind === 'vehicle').length - lorries, guns = squads.filter(s => (UNIT_TYPES[s.type] || {}).offMap).length, wings = squads.filter(s => (UNIT_TYPES[s.type] || {}).air).length, foot = squads.length - armour - guns - lorries; ctx.strokeStyle = ctx.fillStyle = '#fbf7ea'; ctx.lineWidth = 1.7 * S;
     if (lorries === squads.length && lorries) lorrySign(ctx, x, y + 0.6 * S, 11.4 * S, '#fbf7ea');
-    if (foot || !squads.length) { ctx.beginPath(); ctx.moveTo(l + 1, t + 1); ctx.lineTo(l + w - 1, t + h - 1); ctx.moveTo(l + w - 1, t + 1); ctx.lineTo(l + 1, t + h - 1); ctx.stroke(); }
-    if (armour) { ctx.beginPath(); ctx.ellipse(x, y, w * 0.28, h * 0.27, 0, 0, TAU); if (foot) { ctx.fillStyle = color; ctx.fill(); } ctx.stroke(); } else if (wings && wings === squads.length) this.helicopter(ctx, x, y, S); else if (guns && !foot) { ctx.beginPath(); ctx.arc(x, y, 4 * S, 0, TAU); ctx.fill(); }
+    const shield = hasPatriot(g), dome = shield && squads.filter(s => !(UNIT_TYPES[s.type] || {}).offMap && s.type !== 'truck').length < 3; if (dome) this.dome(ctx, x, y, w, h, S); else if (foot || !squads.length) { ctx.beginPath(); ctx.moveTo(l + 1, t + 1); ctx.lineTo(l + w - 1, t + h - 1); ctx.moveTo(l + w - 1, t + 1); ctx.lineTo(l + 1, t + h - 1); ctx.stroke(); }
+    if (dome) { /* that says enough */ } else if (isDrone(g)) this.glider(ctx, x, y, S); else if (armour) { ctx.beginPath(); ctx.ellipse(x, y, w * 0.28, h * 0.27, 0, 0, TAU); if (foot) { ctx.fillStyle = color; ctx.fill(); } ctx.stroke(); } else if (wings && wings === squads.length) this.helicopter(ctx, x, y, S); else if (guns && !foot) { ctx.beginPath(); ctx.arc(x, y, 4 * S, 0, TAU); ctx.fill(); }
+    if (shield && !dome) { const r = 7.6 * S, a = l + 1.5 * S, b = t + 2 * S; ctx.save(); ctx.beginPath(); ctx.arc(a, b, r, 0, TAU); ctx.fillStyle = color; ctx.fill(); ctx.strokeStyle = 'rgba(240,233,216,0.95)'; ctx.lineWidth = 3.4 * S; ctx.stroke(); ctx.strokeStyle = INK; ctx.lineWidth = 1.4; ctx.stroke(); ctx.strokeStyle = '#fbf7ea'; ctx.lineWidth = 1.5 * S; ctx.beginPath(); ctx.ellipse(a, b + 3.6 * S, 4.8 * S, 7.6 * S, 0, Math.PI, TAU); ctx.moveTo(a, b + 3.6 * S); ctx.lineTo(a, b - 0.8 * S); ctx.stroke(); ctx.restore(); } // a small dome in the corner: a Patriot is with them
     const strength = squads.length ? squads.reduce((n, s) => n + squadStrength(s), 0) / squads.length : 0, by = t + h + 2 * S, bh = 3.2 * S;
     ctx.fillStyle = '#23302f'; ctx.fillRect(l, by, w, bh); ctx.fillStyle = strength < 0.45 ? '#e07a5a' : strength < 0.7 ? AMBER : '#efe9d9'; ctx.fillRect(l, by + 0.7, w * strength, bh - 1.4);
     ctx.fillStyle = ctx.strokeStyle = this.ground ? '#eef3f6' : INK; sizeMark(ctx, sizeOf(squads.length), x, t - (on ? 10.4 : 6.6) * S, S);
@@ -430,6 +449,12 @@ export class ForceLayer {
       { spaced(ctx, 0.3); inked(ctx, called(g), x, up, `600 ${12.5 * S}px ${CAPS}`, ink, 3, halo); spaced(ctx, 0); }
       if (note && (on || over)) inked(ctx, note, x, up - 13 * S, `600 ${11 * S}px ${TEXT}`, g.training ? ink : this.ground ? AMBER : AMBER_INK, 3, halo);
     }
+  }
+  glider(ctx, x, y, S) { // a drone from above, nose up
+    ctx.lineWidth = 2 * S; ctx.beginPath(); for (const [a, b, c, d] of [[-13, -1.4, 13, -1.4], [0, -6.4, 0, 6.6], [-4, 6.6, 4, 6.6]]) { ctx.moveTo(x + a * S, y + b * S); ctx.lineTo(x + c * S, y + d * S); } ctx.stroke();
+  }
+  dome(ctx, x, y, w, h, S) { // the sign for air defence: a dome over whoever stands there, with the missile in it
+    ctx.beginPath(); ctx.ellipse(x, y + h * 0.46, w * 0.42, h * 0.78, 0, Math.PI, TAU); ctx.moveTo(x, y + h * 0.4); ctx.lineTo(x, y - h * 0.12); ctx.moveTo(x - 3 * S, y + 1.4 * S); ctx.lineTo(x, y - h * 0.14); ctx.lineTo(x + 3 * S, y + 1.4 * S); ctx.stroke();
   }
   helicopter(ctx, x, y, S) { // from the side, nose to the left
     const L = (...p) => { ctx.beginPath(); p.forEach(([a, b], k) => (k ? ctx.lineTo(x + a * S, y + b * S) : ctx.moveTo(x + a * S, y + b * S))); ctx.stroke(); };

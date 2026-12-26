@@ -44,7 +44,7 @@ const BOOM = { frag: 'boomSmall', rocket: 'boom', he: 'boom', charge: 'boom', bo
 const FASTER_THAN_SOUND = new Set(['carbine', 'rifle', 'lmg', 'gpmg', 'hmg', 'dmr', 'sniper', 'aagun', 'heli_cannon']);
 // sound, loudness, seconds until the next one may speak, and rank: bad news is not kept waiting by small talk.
 const RADIO = { info: ['radioInfo', 0.09, 0.7, 0], contact: ['radioContact', 0.16, 0.5, 1], warn: ['radioWarn', 0.16, 0.5, 2], bad: ['radioBad', 0.2, 0.35, 3], good: ['radioGood', 0.13, 0.5, 1] };
-const UI_VOL = { tick: 0.07, select: 0.08, order: 0.1, deny: 0.13, go: 0.13, alert: 0.15, landed: 0.11, shelling: 0.24, placeTaken: 0.14, placeLost: 0.16 };
+const UI_VOL = { tick: 0.07, select: 0.08, order: 0.1, deny: 0.13, go: 0.13, alert: 0.15, landed: 0.11, shelling: 0.24, placeTaken: 0.14, placeLost: 0.16, siren: 0.17, missile: 0.12, boom: 0.2, boomBig: 0.3 };
 const UI_ALIAS = { hover: 'tick', click: 'tick', open: 'select', close: 'tick', error: 'deny', warn: 'deny', bad: 'alert', taken: 'placeTaken', lost: 'placeLost' };
 const gunsIn = e => Math.max(1, e.n || 1);                                     // how many batteries are behind one call
 const HARD = new Set([T.ROAD, T.PAVEMENT, T.FLOOR, T.CONCRETE, T.BRIDGE, T.RUBBLE, T.BREACH, T.DOOR]), GREEN = new Set([T.GRASS, T.BUSH, T.DIRT, T.TREE]);

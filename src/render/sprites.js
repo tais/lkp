@@ -560,6 +560,8 @@ export const SYMBOLS = {
   battery: { lines: [box, oval(0.26, 0.26, 10), oval(0.13, 0.13, 8)] },
   rockets: { lines: [box, oval(0.2, 0.2, 8).map(([x, y]) => [x, y + 0.3]), [[-0.42, 0.02], [0, -0.42], [0.42, 0.02]], [[-0.42, -0.14], [0, -0.58], [0.42, -0.14]]] },
   gunship: { lines: [box, [[0, 0], [-0.72, -0.36], [-0.72, 0.36], [0.72, -0.36], [0.72, 0.36], [0, 0]]] },                                 // the bow tie of rotary wings
+  uav: { lines: [box, [[-0.78, -0.06], [0.78, -0.06]], [[0, -0.4], [0, 0.42]], [[-0.26, 0.42], [0.26, 0.42]]] },                                         // long thin wings and a small tail
+  patriot: { lines: [box, Array.from({ length: 11 }, (_, i) => [-Math.cos(i / 10 * Math.PI) * 0.8, 0.7 - Math.sin(i / 10 * Math.PI) * 1.2]), [[0, 0.55], [0, -0.16]], [[-0.22, 0.08], [0, -0.16], [0.22, 0.08]]] },   // the dome of air defence, and a missile under it
   command: { lines: [box, [[-0.4, 0.5], [-0.4, -0.5], [0.5, -0.22], [-0.4, 0.05]]] },
   unknown: { lines: [], text: '?' },
 };

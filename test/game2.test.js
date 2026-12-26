@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { game, frames, until, click, right, key, at, second, enter, end, move, store, toasts, errors, canvas, win } from './game.harness.js';
-import { SAVE_KEY, PREVIOUS_KEY, BROKEN_KEY, Shelf, summary, openSave, rebuild, packBattle, fingerprint } from '../src/save.js';
+import { SAVE_KEY, PREVIOUS_KEY, OLDER_KEY, BROKEN_KEY, Shelf, summary, openSave, rebuild, packBattle, fingerprint } from '../src/save.js';
 import { outcome } from '../src/game.js';
 import { keyCode } from '../src/ui/input.js';
 import { Battle } from '../src/tactical/battle.js';
@@ -59,11 +59,11 @@ test('a battle that comes out differently starts again, and the game says so', (
 test('a broken save leaves you on the title and is set aside', () => {
   act.toTitle(); store.set(SAVE_KEY, '{"version":1}'); const world = game.world; quietly(() => act.continueGame()); assert.equal(game.started, false); assert.equal(game.world, world); assert.equal(store.get(BROKEN_KEY), '{"version":1}'); assert.equal(store.has(SAVE_KEY), false); assert.ok(said('could not be opened'));
 });
-test('a new campaign keeps the one it replaced, for one undo', () => {
+test('a new campaign keeps the one it replaced last, and the longest from before that', () => {
   store.clear(); campaign(11); game.world.step(20 * 5); game.world.drainEvents(); game.save(); const old = store.get(SAVE_KEY);
   act.newGame(23); frames(2); assert.equal(summary(store.get(SAVE_KEY)).seed, 23); assert.equal(summary(store.get(PREVIOUS_KEY)).seed, 11);
-  act.toTitle(); act.newGame(24); frames(2); assert.equal(summary(store.get(PREVIOUS_KEY)).seed, 11, 'a campaign of a few seconds does not push it out');
-  act.undoNewGame(); assert.equal(game.started, false); assert.equal(summary(store.get(SAVE_KEY)).seed, 11); assert.equal(summary(store.get(SAVE_KEY)).day, summary(old).day); assert.equal(store.has(PREVIOUS_KEY), false);
+  act.toTitle(); act.newGame(24); frames(2); assert.equal(summary(store.get(PREVIOUS_KEY)).seed, 23, 'the last one, however short'); assert.equal(summary(store.get(OLDER_KEY)).seed, 11, 'a campaign of a few seconds does not push it out');
+  act.undoNewGame(true); assert.equal(game.started, false); assert.equal(summary(store.get(SAVE_KEY)).seed, 11); assert.equal(summary(store.get(SAVE_KEY)).day, summary(old).day); assert.equal(summary(store.get(PREVIOUS_KEY)).seed, 24, 'what was there now takes its place'); assert.equal(store.has(OLDER_KEY), false);
 });
 test('a browser that keeps nothing is mentioned once', () => {
   const set = game.shelf.storage; game.shelf.storage = () => { throw new Error('full'); };

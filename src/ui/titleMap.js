@@ -49,7 +49,7 @@ export function titleMap(seed = 7) {
   let nums = ''; for (let x = 80, i = 41; x < W; x += 120, i++) nums += `<text x="${x + 4}" y="14">${i}</text>`;
   for (let y = 60, i = 27; y < H; y += 120, i--) nums += `<text x="${W - 22}" y="${y - 4}">${i}</text>`;
   const road = 'M-10 520C160 470 300 430 430 372S640 300 740 250 880 160 970 150', river = 'M700-10C660 120 780 200 760 330S640 560 700 730';
-  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false"><rect width="${W}" height="${H}" fill="#e6dfcc"/>`
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMid slice" aria-hidden="true" focusable="false"><rect width="${W}" height="${H}" fill="#e6dfcc"/>`
     + `<path d="M0 0H330C300 90 210 150 120 170S20 240 0 250zM960 470C860 480 800 560 810 640S860 710 870 720H960z" fill="#c5cda6" opacity=".8"/>`
     + contours(seed)
     + `<path d="${grid}" stroke="#7d8a8c" stroke-width=".6" opacity=".6" fill="none"/><g font-size="11" fill="#6a7577" font-family="ui-monospace,Menlo,Consolas,monospace">${nums}</g>`

@@ -59,6 +59,7 @@ test('a spectated battle comes back spectated, an answered card stays answered',
   act.togglePause(); frames(5); assert.equal(A.battle.sides.blue.delegated, true, 'looking is not taking over'); assert.equal(game.fight.battle.phase, 'live');
 });
 test('cheats are commands in a battle, and the switches are remembered', () => {
+  game.cheats.off = false; // a campaign that was started with them
   act.cheat('support', true); assert.equal(A.battle.sides.blue.endless, true); assert.ok(A.battle.log.some(e => e.cmd.type === 'cheat')); B = second(A.territory.id); frames(2); assert.equal(B.battle.sides.blue.endless, true, 'also in a battle that starts later'); const was = fingerprint(A.battle);
   reload(); A = game.fights.get(A.territory.id); assert.equal(fingerprint(A.battle), was); assert.equal(game.cheats.support, true); assert.equal(A.battle.sides.blue.endless, true); act.cheat('support', false); assert.equal(A.battle.sides.blue.endless, false); act.newGame(36); assert.equal(!!game.cheats.support, false);
 });

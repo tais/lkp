@@ -4,7 +4,7 @@
 //
 // The rules are spread over: world.js (time, towns, battles, reports), transports.js (raising, refilling, planes, ships and trucks),
 // together.js (attacks that arrive in the same moment), guns.js (whatever fires from a distance), supply.js (stocks and convoys),
-// rules.js (small shared things).
+// air.js (drones, missiles and Patriots, only in a campaign with an air war), rules.js (small shared things).
 import { WORLD_HOURS_PER_SEC, WORLD_W, WORLD_H, MAX_GROUP_SQUADS, FIELDS, SIDES, other } from '../core/constants.js';
 import { clamp, thousands } from '../core/math.js';
 import { RNG, hashSeed } from '../core/rng.js';
@@ -18,6 +18,7 @@ import * as transports from './transports.js';
 import * as together from './together.js';
 import * as guns from './guns.js';
 import * as supply from './supply.js';
+import { AIR, SEEN, aimed, airCommands, apart, closed, droneGroup, droneRule, hasPatriot, home, isDrone, launch, mendAir, sees, shut, spot, startAir, stepAir, watch as flyTo } from './air.js';
 
 export const START_HOUR = DAWN;        // the war starts at dawn on day one
 export { TICKS_PER_HOUR };
@@ -43,14 +44,15 @@ const COLOURS = 8;
 //   probes    hours in which he attacks with one column only     pressure  hours until he fights at full stretch
 //   nerve     how much less strength than usual he wants before he attacks
 //   guns      factor on the shells that stand beside each of his howitzer batteries, in whole loads: two, three or four
+//   air       the share of his income he may spend on the air war, when there is one
 // The battlefield commander reads the level from spec.difficulty (LEVELS in tactical/ai.js): how fast and how well he works together.
 const PURSE = 260;
 const more = (k, what) => `${Math.round(Math.abs(k - 1) * 100)}% ${k > 1 ? 'more' : what}`;
 const terms = (name, l) => ({ ...l, name, desc: `The enemy starts with ${COUNT[l.groups].toLowerCase()} groups for every three of yours${l.income === 1 ? '' : ` and earns ${more(l.income, 'less')}`}. ${l.say}${l.guns === 1 ? '' : ` His guns have a third ${l.guns > 1 ? 'more' : 'fewer'} shells.`}${l.blue === PURSE ? '' : ` You start with ${l.blue} points instead of ${PURSE}.`}` });
 export const LEVELS = {
-  easy: terms('Easy', { blue: 420, points: PURSE, groups: 4, income: 1, gap: [26, 9], probes: 40, pressure: 150, nerve: -0.1, guns: 0.7, say: 'His officers are slow.' }),
-  normal: terms('Normal', { blue: PURSE, points: PURSE, groups: 5, income: 1, gap: [22, 6], probes: 34, pressure: 130, nerve: 0, guns: 1, say: 'A town pays him what it pays you.' }),
-  hard: terms('Hard', { blue: PURSE, points: PURSE, groups: 6, income: 1, gap: [12, 5], probes: 20, pressure: 70, nerve: 0.1, guns: 1.2, say: 'He attacks early and often. His officers react fast.' }),
+  easy: terms('Easy', { blue: 420, points: PURSE, groups: 4, income: 1, gap: [26, 9], probes: 40, pressure: 150, nerve: -0.1, guns: 0.7, air: 0.12, say: 'His officers are slow.' }),
+  normal: terms('Normal', { blue: PURSE, points: PURSE, groups: 5, income: 1, gap: [22, 6], probes: 34, pressure: 130, nerve: 0, guns: 1, air: 0.2, say: 'A town pays him what it pays you.' }),
+  hard: terms('Hard', { blue: PURSE, points: PURSE, groups: 6, income: 1, gap: [12, 5], probes: 20, pressure: 70, nerve: 0.1, guns: 1.2, air: 0.26, say: 'He attacks early and often. His officers react fast.' }),
 };
 // How big the war is. `groups` is what we start with; the enemy has as many more as his level says. The hours are measured: whole wars with
 // real battles at normal speed took 40, 62 and 96 minutes in the middle, 110 to 230 at most, and a player who stops to think needs half as much again.
@@ -69,7 +71,7 @@ const loneReason = g => {
 const OUR_EXTRA = [['rifle', 'rifle', 'mg', 'at', 'assault', 'mrap'], ['rifle', 'rifle', 'at', 'mg', 'sniper', 'engineer'], ['rifle', 'assault', 'mg', 'ifv', 'rifle', 'at']];
 const HIS_EXTRA = [['regular', 'regular', 'mg', 'rpg', 'ifv', 'militia'], ['regular', 'regular', 'mg', 'rpg', 'ifv', 'militia'], ['regular', 'militia', 'militia', 'rpg', 'technical', 'mg'], ['regular', 'regular', 'rpg', 'mg', 'sniper', 'battery'], ['regular', 'militia', 'mg', 'rpg', 'technical', 'mortar']];
 
-export function createWorld(seed, { level, size: extent } = {}) {
+export function createWorld(seed, { level, size: extent, air = false } = {}) {
   if (!Object.hasOwn(LEVELS, level)) level = 'normal'; if (!Object.hasOwn(SIZES, extent)) extent = 'normal';
   const gen = generateWorld(seed, extent), capital = side => gen.territories.find(t => t.capital && t.owner === side).id;
   const world = new World({
@@ -80,6 +82,7 @@ export function createWorld(seed, { level, size: extent } = {}) {
   });
   deployForces(world, gen.opening);
   world.territory(world.sides.red.capitalId).works = { level: 1, job: null, seen: 0 }; // he has had time to prepare
+  if (air) { startAir(world); for (const g of world.groups) supply.count(g); }
   return world;
 }
 
@@ -137,7 +140,7 @@ export class World {
   }
   toJSON() {
     const { version, seed, level, size: extent, w, h, ticks, carry, time, over, dominance, nextId, sides, territories, links, rivers, groups, transports: road, convoys, shellings, battles, reports, ai, said, fallen, log, events } = this;
-    return copy({ version, seed, level, size: extent, w, h, ticks, carry, time, over, dominance, rng: this.rng.s, nextId, sides, territories, links, rivers, groups, transports: road, convoys, shellings, battles, reports, ai, said, fallen, log, events });
+    return copy({ version, seed, level, size: extent, w, h, ticks, carry, time, over, dominance, rng: this.rng.s, nextId, sides, territories, links, rivers, groups, transports: road, convoys, shellings, battles, reports, ai, said, fallen, log, events, ...(this.air ? { air: this.air } : {}), ...(this.mission ? { mission: this.mission } : {}) });
   }
 
   // ---------- looking things up ----------
@@ -194,7 +197,7 @@ export class World {
   relief(territoryId) {
     let best = null;
     for (const g of this.groups) {
-      if (g.side !== 'blue' || g.inBattle || g.retreating || !this.fighters(g) || (g.territoryId === territoryId && !g.move)) continue;
+      if (g.side !== 'blue' || g.inBattle || g.retreating || !this.fighters(g) || (this.air && hasPatriot(g)) || (g.territoryId === territoryId && !g.move)) continue;
       const way = this.route('blue', g.move ? g.move.to : g.territoryId, territoryId), h = way && way.hours + (g.move ? this.link(g.move.from, g.move.to).hours * (1 - g.move.progress) : 0);
       if (way && (!best || h < best.hours)) best = { group: g, hours: h };
     }
@@ -275,19 +278,20 @@ export class World {
   overrun(territoryId, side) {
     const t = this.territory(territoryId);
     for (const g of this.groupsAt(territoryId, side)) if (!this.fighters(g)) {
-      if (g.squads.every(sq => UNIT_TYPES[sq.type].air) && this.flyOff(g, t)) continue;
-      const lost = g.squads.some(sq => !fields(sq)); for (const sq of g.squads) for (const s of sq.soldiers) this.mourn(side, s, sq, t); g.squads = [];
+      if (g.squads.every(sq => UNIT_TYPES[sq.type].air) && this.flyOff(g, t)) continue; if (isDrone(g) && this.groupsAt(territoryId, side).some(o => this.fighters(o))) continue; // it waits on the ground for the end of the fight
+      const lost = g.squads.some(sq => !fields(sq)); if (isDrone(g)) { this.loseDrone(g, t); continue; } for (const sq of g.squads) for (const s of sq.soldiers) this.mourn(side, s, sq, t); g.squads = [];
       const what = lost ? 'guns' : 'supply trucks'; this.say(side === 'blue' ? `Our ${what} at ${t.name} stood alone and were overrun.` : `Enemy ${what} at ${t.name} have been overrun.`, { tone: side === 'blue' ? 'bad' : 'good', territoryId: t.id });
     }
     this.dropEmptyGroups();
   }
-  // Helicopters do not wait to be overrun: they leave for the nearest airfield of their own, or for the capital.
+  loseDrone(g, t) { for (const sq of g.squads) for (const s of sq.soldiers) this.mourn(g.side, s, sq, t); g.squads = []; this.say(g.side === 'blue' ? `${g.name} is lost with ${t.name}. It had no other airfield.` : `An enemy drone is lost with ${t.name}.`, { tone: g.side === 'blue' ? 'bad' : 'good', territoryId: t.id }); }
+  // Helicopters and drones do not wait to be overrun: they leave for the nearest airfield of their own, or for the capital.
   flyOff(g, t) {
-    const to = this.held(g.side).filter(q => q.id !== t.id && ['base', 'air'].includes(this.landing(q.id)) && !q.battleId && !this.groupsAt(q.id, other(g.side)).length).sort((a, b) => Math.hypot(a.x - t.x, a.y - t.y) - Math.hypot(b.x - t.x, b.y - t.y))[0]; if (!to) return false;
-    g.territoryId = to.id; g.move = null; g.next = null; this.place(g); if (g.side === 'blue') this.emit('move', `The helicopters of ${g.name} have left ${t.name} for ${to.name}.`, { territoryId: to.id, side: 'blue', groupId: g.id, tone: 'warn' }); return true;
+    const to = this.held(g.side).filter(q => q.id !== t.id && ['base', 'air'].includes(this.landing(q.id)) && !q.battleId && !closed(this, q.id) && !this.groupsAt(q.id, other(g.side)).length).sort((a, b) => Math.hypot(a.x - t.x, a.y - t.y) - Math.hypot(b.x - t.x, b.y - t.y))[0]; if (!to) return false;
+    g.territoryId = to.id; g.move = null; g.next = null; this.place(g); if (g.post) launch(this, g, g.post.to); if (g.side === 'blue') this.emit('move', `${isDrone(g) ? `${g.name} has` : `The helicopters of ${g.name} have`} left ${t.name} for ${to.name}.`, { territoryId: to.id, side: 'blue', groupId: g.id, tone: 'warn' }); return true;
   }
   // Own support sectors that work right now: held, connected, and nobody fighting there.
-  landingSites(side) { return this.held(side).filter(t => this.landing(t.id) && t.supplied && !t.battleId && !(t.capture && t.capture.side !== side)); }
+  landingSites(side) { return this.held(side).filter(t => this.landing(t.id) && t.supplied && !t.battleId && !closed(this, t.id) && !(t.capture && t.capture.side !== side)); }
 
   // ---------- field works ----------
   works(territoryId) { const t = this.territory(territoryId); return (t && t.works) || { level: 0, job: null, seen: 0 }; }
@@ -311,7 +315,7 @@ export class World {
   scoutWorks() {
     for (const t of this.territories) {
       if (!t.works) continue; if (t.owner === 'blue') { t.works.seen = t.works.level; continue; }
-      if (t.neighbors.some(n => this.territory(n).owner === 'blue' || this.groupsAt(n, 'blue').length)) t.works.seen = t.works.level;
+      if (t.neighbors.some(n => this.territory(n).owner === 'blue' || this.groupsAt(n, 'blue').length) || (this.air && sees(this, 'blue', t))) t.works.seen = t.works.level;
     }
   }
 
@@ -358,7 +362,7 @@ export class World {
   }
   renumber(g, squads = g.squads) { if (g.side === 'blue') for (const sq of squads) if (!sq.name.startsWith(`${short(g.name)} `)) sq.name = this.squadName(g.side, g, sq); }
   newSquad(side, type, g = null) {
-    const sq = makeSquad(this.rng, side, type, this.squadName(side, g));
+    const sq = makeSquad(this.rng, side, type, type === 'uav' && g ? g.name : this.squadName(side, g));
     // A crew that walked away from a lost vehicle gets the next one.
     const pool = this.sides[side].crews, i = pool.findIndex(c => c.type === type);
     if (i >= 0) { const crew = pool.splice(i, 1)[0].soldiers; sq.soldiers.splice(0, crew.length, ...crew); }
@@ -394,7 +398,7 @@ export class World {
     this.takeGround();
     if (this.over) return;
     if (this.ticks % TIDY_EVERY === 0) {
-      supply.feed(this); this.digIn(); this.teach(); if (this.shellings.length) guns.stepShellings(this); guns.watchGuns(this); together.sync(this); this.holdClock(); this.checkWin(); if (this.over) return;
+      supply.feed(this); this.digIn(); this.teach(); if (this.shellings.length) guns.stepShellings(this); if (this.air) stepAir(this); guns.watchGuns(this); together.sync(this); this.holdClock(); this.checkWin(); if (this.over) return;
       if (this.ticks % (TIDY_EVERY * 2) === 0) { for (const side of SIDES) this.look(side); this.scoutWorks(); this.spotTransports(); }
       for (const side of SIDES) if (this.ai[side] && !this.ai[side].asleep) runStrategy(this, side);
     }
@@ -548,7 +552,7 @@ export class World {
   }
   // How strong the enemy in this battle is against us, by our own reports and never by the truth. 1 when nobody knows.
   reportedOdds(b) {
-    const told = b.groupIds.red.map(id => this.reports.blue.find(r => r.groupId === id && r.strength !== 'unknown')), ours = b.groupIds.blue.reduce((n, id) => n + groupPower(this.group(id)), 0);
+    const told = b.groupIds.red.filter(id => !isDrone(this.group(id))).map(id => this.reports.blue.find(r => r.groupId === id && r.strength !== 'unknown')), ours = b.groupIds.blue.reduce((n, id) => n + groupPower(this.group(id)), 0);
     if (!ours || !told.some(Boolean)) return 1; return Math.round(100 * clamp(told.reduce((n, r) => n + (r ? r.power || UNSURE : UNSURE), 0) / ours, 0.33, 3)) / 100;
   }
   // The battlefield grows with the troops: whoever brings most decides, everybody who arrives together counted. A capital is never small.
@@ -567,7 +571,7 @@ export class World {
     }
     return {
       id: b.id, seed: t.seed, territoryId, name: t.name, kind: t.kind, biome: t.biome, attacker: b.attacker, entry: { ...b.entry }, forces, columns, ...(b.shaken && Object.keys(b.shaken).length ? { shaken: { ...b.shaken } } : {}),
-      ...(field ? { field: { ...field } } : {}), ...(b.fire ? { fire: copy(b.fire) } : {}), supply: { ...b.supply }, hour: b.hour, difficulty: this.level, ...(b.reported ? { reported: b.reported } : {}), links: t.neighbors.map(n => ({ edge: this.edge(territoryId, n), territoryId: n })),
+      ...(field ? { field: { ...field } } : {}), ...(b.fire ? { fire: copy(b.fire) } : {}), supply: { ...b.supply }, hour: b.hour, ...(this.mission ? { minutes: true } : {}), difficulty: this.level, ...(b.reported ? { reported: b.reported } : {}), links: t.neighbors.map(n => ({ edge: this.edge(territoryId, n), territoryId: n })),
       works: t.owner && t.owner !== b.attacker ? this.works(territoryId).level : 0, // only whoever has dug in fights from it
     };
   }
@@ -667,6 +671,7 @@ export class World {
   }
   // Beaten troops march to a neighbouring own territory, or are lost when there is none.
   fallBack(g, t) {
+    if (this.air && isDrone(g)) { if (!this.flyOff(g, t)) this.loseDrone(g, t); return; }
     let best = null, bestScore = Infinity;
     for (const n of t.neighbors) {
       const q = this.territory(n); if (q.owner !== g.side) continue;
@@ -736,15 +741,15 @@ export class World {
   watch(side, g) {
     if (g.inBattle) return 1;
     const near = id => { const t = this.territory(id); return t.owner === side ? 0.9 : t.neighbors.some(n => this.territory(n).owner === side) || this.groups.some(o => o.side === side && (o.territoryId === id || (o.move && o.move.to === id))) ? 0.45 : 0; };
-    return stands(this, g) ? near(g.territoryId) : Math.max(near(g.move.from), near(g.move.to)); // who waits in a town looks like anybody else who stands there
+    return Math.max(this.air ? spot(this, side, g) : 0, stands(this, g) ? near(g.territoryId) : Math.max(near(g.move.from), near(g.move.to))); // who waits in a town looks like anybody else who stands there
   }
   // Ships, planes and trucks of the enemy are only noticed where somebody of ours is near enough.
   spotTransports() {
-    const near = id => { const t = this.territory(id); return t.owner === 'blue' || t.neighbors.some(n => this.territory(n).owner === 'blue') || this.groups.some(o => o.side === 'blue' && o.territoryId === id); };
-    for (const c of this.convoys) if (c.side === 'red') c.seen = near(c.path[0] || c.at); // drawn when somebody could see them, and never talked about
+    const near = id => { const t = this.territory(id); return t.owner === 'blue' || t.neighbors.some(n => this.territory(n).owner === 'blue') || this.groups.some(o => o.side === 'blue' && o.territoryId === id); }, above = o => !!this.air && sees(this, 'blue', o);
+    for (const c of this.convoys) if (c.side === 'red') c.seen = near(c.path[0] || c.at) || above(c); // drawn when somebody could see them, and never talked about
     for (const t of this.transports) {
-      if (t.side === 'blue') continue; const id = t.from ? t.path[0] : t.at || t.siteId; if (!near(id)) { t.seen = false; continue; }
-      if (t.seen || !this.rng.chance(0.25)) continue; t.seen = true; const name = this.territory(id).name;
+      if (t.side === 'blue') continue; const id = t.from ? t.path[0] : t.at || t.siteId; const eye = above(t); if (!eye && !near(id)) { t.seen = false; continue; }
+      if (t.seen || !(eye || this.rng.chance(0.25))) continue; t.seen = true; const name = this.territory(id).name;
       this.say(t.from ? `Enemy trucks on the road to ${name}. Fresh troops, by the look of it.` : t.by === 'air' ? `Enemy transport planes are heading for ${name}.` : t.by === 'sea' ? `Enemy ships are making for the harbour of ${name}.` : `Fresh enemy troops are gathering at ${name}.`, { territoryId: id, key: `fresh${id}`, gap: 8, soft: true, tone: 'warn' });
     }
   }
@@ -752,22 +757,23 @@ export class World {
     const list = this.reports[side], marches = new Map(), { rng } = this, dt = TIDY_HOURS * 2, dark = this.time % 24 >= 21 || this.time % 24 < 5;
     for (const r of list) r.age = Math.round((r.age + dt) * 10) / 10;
     for (const g of this.groups) {
-      if (g.side === side) continue;
+      if (g.side === side || isDrone(g)) continue;
       const q = this.watch(side, g); let r = list.find(o => o.groupId === g.id);
       if (!q || !(q > 0.8 || rng.chance(dark ? 0.1 : 0.2))) continue;
-      const clear = q > 0.8, fresh = !r, still = stands(this, g), where = !still && g.move.progress > 0.5 ? g.move.to : g.territoryId, stood = !fresh && r.territoryId === where && still && !r.to && r.age < 6;
+      const clear = q > 0.8, counted = q === SEEN.road, fresh = !r, still = stands(this, g), where = !still && g.move.progress > 0.5 ? g.move.to : g.territoryId, stood = !fresh && r.territoryId === where && still && !r.to && r.age < 6;
       if (fresh) { r = { id: `r${this.nextId++}`, groupId: g.id, territoryId: where, x: 0, y: 0, strength: 'unknown', age: 0, power: 0, to: null, clear: false }; list.push(r); }
       // Clear sightings are close to the truth. Rumours from the next valley can be off by half, both ways.
       // An estimate is only redone now and then, or when the view improves, so it does not flicker.
-      const recount = fresh || (clear && !r.clear) || rng.chance(clear ? 0.12 : 0.4);
+      // From a drone a column is counted and not weighed, so lorries look like tanks. Our own eyes know better as soon as they are there.
+      const better = fresh || (clear && (!r.clear || (!!r.counted && !counted))), recount = better || rng.chance(clear ? 0.12 : 0.4);
       if (recount) {
-        const guess = groupPower(g) * Math.exp(rng.gauss(0, clear ? 0.12 : 0.42));
-        r.power = Math.round(fresh || (clear && !r.clear) ? guess : r.power + (guess - r.power) * 0.6);
+        const guess = counted ? g.squads.length * AIR.count : groupPower(g) * Math.exp(rng.gauss(0, clear ? 0.12 : 0.42));
+        r.power = Math.round(better ? guess : r.power + (guess - r.power) * 0.6);
         r.strength = !clear && rng.chance(fresh ? 0.35 : 0.1) ? 'unknown' : r.power < 300 ? 'light' : r.power < 560 ? 'medium' : 'heavy';
       }
       r.clear = clear;
       if (!stood) { const off = clear ? 6 : 38, a = rng.range(0, Math.PI * 2), d = off * Math.sqrt(rng.next()); r.x = Math.round(g.x + Math.cos(a) * d); r.y = Math.round(g.y + Math.sin(a) * d); }
-      if (clear) r.known = true; // close enough to read the signs on the trucks
+      if (counted) r.counted = true; else if (clear) { r.known = true; delete r.counted; } // close enough to read the signs on the trucks
       const heading = !still && (clear || rng.chance(0.6)) ? g.move.to : null;
       if (heading && heading !== r.to && !g.retreating && this.territory(heading).owner === side) { const road = `${heading} ${g.move.from}`; marches.set(road, [...(marches.get(road) || []), r]); }
       else if (fresh && !clear && !g.inBattle && side === 'blue') this.say(`Movement reported near ${this.territory(where).name}. ${SIZE[r.strength] ? `Probably a ${SIZE[r.strength]} force.` : 'Size unknown.'}`, { territoryId: where, key: `seen${where}`, gap: 8, soft: true });
@@ -786,7 +792,7 @@ export class World {
     // Old news dies when somebody looks and finds nothing, or simply of old age.
     this.reports[side] = list.filter(r => {
       if (r.age < 0.5) return true;
-      const t = this.territory(r.territoryId), eyes = t.owner === side || this.groupsAt(t.id, side).length > 0, g = r.groupId && this.group(r.groupId);
+      const t = this.territory(r.territoryId), eyes = t.owner === side || this.groupsAt(t.id, side).length > 0 || (!!this.air && sees(this, side, t)), g = r.groupId && this.group(r.groupId);
       if (!(g && g.territoryId === t.id) && rng.chance(eyes ? 0.8 : t.neighbors.some(n => this.territory(n).owner === side) ? 0.06 : 0)) return false;
       return r.age < (r.groupId ? 20 : 7);
     });
@@ -925,7 +931,7 @@ function modernise(world) {
     const d = g.training; g.autoRefill = !!g.autoRefill; if (!d || !Array.isArray(d.squadIds) || !(d.left >= 0 && d.total > 0)) g.training = null;
     else if (!Array.isArray(d.from)) { d.from = stepsOf(g, d.squadIds); drill(pupilsOf(g), clamp(d.total - d.left, 0, TRAINING.hours)); } // from when all of it came at the very end: they get what they have worked for so far
   }
-  supply.mendSupplies(world);
+  supply.mendSupplies(world); mendAir(world);
   // A battle from before the shells were counted gets what the batteries have now. How big its field is stays as it was: small.
   for (const b of world.battles) { b.edges ||= {}; b.shaken ||= {}; if (!b.fire || b.supportPoints) b.fire = Object.fromEntries(SIDES.map(side => [side, world.fireSupport(b.territoryId, side)])); for (const k of ['supportPoints', 'shells', 'brought']) delete b[k]; }
 }
@@ -938,6 +944,7 @@ function march(world, side, groupId, to) {
   const { g, bad } = own(world, side, groupId); if (bad) return bad;
   const target = world.territory(to); if (!target) return no('No such territory');
   if (g.retreating) return no('This task force is falling back and takes no orders yet');
+  if (isDrone(g)) return flyTo(world, g, target);
   if (!world.fighters(g) && target.owner !== side) return no(loneReason(g));
   if (g.move && !g.move.progress) { g.move = null; if (g.territoryId === to) return ok(); } // not a step taken yet
   if (!g.move) {
@@ -961,7 +968,7 @@ const COMMANDS = {
     for (const id of ids) { const r = march(world, side, id, to), g = world.group(id); if (r.ok) { moved.push(g); if (sync === false) g.alone = true; else delete g.alone; } else failed.push({ groupId: id, name: g ? g.name : '', reason: r.reason }); }
     if (!moved.length) return no(failed[0].reason);
     together.sync(world);
-    const target = world.territory(to), going = moved.filter(g => g.move), h = Math.max(0, ...going.map(g => together.eta(world, g))), j = going.length ? world.joint(to, side) : null, all = j ? j.groupIds.map(id => world.group(id)) : [], late = all.filter(g => g.move && g.move.wait);
+    const target = world.territory(to), going = moved.filter(g => g.move), h = Math.max(0, ...going.map(g => together.eta(world, g)), ...moved.filter(g => g.post).map(g => closed(world, g.territoryId) + g.post.at - world.time)), j = going.length ? world.joint(to, side) : null, all = j ? j.groupIds.map(id => world.group(id)) : [], late = all.filter(g => g.move && g.move.wait);
     if (side === 'blue' && going.length) {
       const names = l => (l.length > 3 ? `${COUNT[l.length] || l.length} task forces` : list(l.map((g, i) => (i ? short(g.name) : g.name)))), others = all.filter(g => !moved.includes(g)), about = h < 1.5 ? 'about an hour' : `about ${Math.round(h)} hours`, w = late[0];
       world.emit('move', `${names(going)} ${going.length > 1 ? 'are' : 'is'} moving to ${target.name}${others.length ? ` with ${others.length > 3 ? `${others.length} others` : list(others.map(g => short(g.name)))}` : ''}, ${j ? 'together in ' : ''}${about}.${!w ? '' : late.length > 1 ? ` ${short(world.group(w.move.wait.withIds[0]).name)} has the longest way, the others wait for it.` : ` ${short(w.name)} waits at ${world.territory(w.move.wait.at).name} for ${short(world.group(w.move.wait.withIds[0]).name)}.`}`, { territoryId: to, side, groupId: going[0].id, groupIds: going.map(g => g.id), tone: 'info' });
@@ -971,6 +978,7 @@ const COMMANDS = {
   halt(world, side, { groupId }) {
     const { g, bad } = own(world, side, groupId); if (bad) return bad;
     if (g.retreating) return no('This task force is falling back and takes no orders yet');
+    if (isDrone(g)) return home(world, g);
     if (!g.move) { if (!g.next) return no('This task force is not moving'); g.next = null; return ok(); }
     if (!g.move.progress) { g.move = null; return ok(); }
     // Nobody camps on the road: go to the quieter end, or to the nearer one when they are alike.
@@ -981,18 +989,18 @@ const COMMANDS = {
     return ok();
   },
   recruit(world, side, { territoryId, unit, groupId, newGroup, by }) {
-    const def = UNIT_TYPES[unit]; if (!def || !def.sides.includes(side)) return no('That unit is not available');
-    const bad = depot(world, side, territoryId); if (bad) return bad;
+    const def = UNIT_TYPES[unit]; if (!def || !def.sides.includes(side) || (def.airWar && !world.air)) return no('That unit is not available');
+    const bad = depot(world, side, territoryId); if (bad) return bad; const rule = droneRule(world, side, [unit], groupId); if (rule) return no(rule); if (closed(world, territoryId)) return no(shut(world, territoryId));
     if (!world.landing(territoryId)) return no('Nothing can land here. Use the capital, an airfield or a port');
-    if (!world.canLand(territoryId, unit)) return no(def.air ? 'Helicopters need an airfield or the capital' : 'Too heavy to fly in. Use a port or the capital');
+    if (!world.canLand(territoryId, unit)) return no(def.air ? `${world.air ? 'Drones and helicopters' : 'Helicopters'} need an airfield or the capital` : 'Too heavy to fly in. Use a port or the capital');
     const cost = world.recruitCost(territoryId, unit, side), low = poor(world, side, cost); if (low) return low;
     const here = world.groupsAt(territoryId, side); let g = null;
     if (groupId) {
       g = here.find(o => o.id === groupId); if (!g) return no('That task force is not here');
       if (g.squads.length >= MAX_GROUP_SQUADS) return no(`${g.name} is full`);
-    } else if (!newGroup) g = here.find(o => o.squads.length < MAX_GROUP_SQUADS) || null;
+    } else if (!newGroup && unit !== 'uav') g = here.find(o => o.squads.length < MAX_GROUP_SQUADS && !isDrone(o)) || null;
     world.sides[side].points -= cost;
-    if (!g) g = world.newGroup(side, territoryId, by);
+    if (!g) g = world.newGroup(side, territoryId, by, unit === 'uav' ? droneGroup(world, side) : null);
     const sq = world.newSquad(side, unit, g); if (by) sq.owner = by;
     g.squads.push(sq); extendPlan(g, world.incoming(g.id).flatMap(t => t.squads.map(q => q.type)));
     if (side === 'blue') world.emit('recruit', `${sq.name} has joined ${g.name}.`, { territoryId, side, groupId: g.id, tone: 'good' });
@@ -1053,7 +1061,7 @@ const COMMANDS = {
       to = world.group(toGroupId);
       if (!to || to.side !== side || to === g) return no('No such group');
       if (to.territoryId !== g.territoryId || !stands(world, to)) return no('Both groups must be in the same place');
-      if (to.inBattle) return no('That task force is in a battle');
+      if (to.inBattle) return no('That task force is in a battle'); const bad = apart(g, to); if (bad) return bad;
       if (to.squads.length >= MAX_GROUP_SQUADS) return no(`${to.name} is full`);
     } else if (g.squads.length < 2) return no('This is the only squad in the group');
     if (!to) { to = world.newGroup(side, g.territoryId, g.owner); to.supply = g.supply; to.cameFrom = g.cameFrom; }
@@ -1064,7 +1072,7 @@ const COMMANDS = {
   merge(world, side, { groupId, toGroupId }) {
     const { g, bad } = own(world, side, groupId); if (bad) return bad;
     const { g: to, bad: worse } = own(world, side, toGroupId); if (worse) return worse;
-    if (g === to || !stands(world, g) || !stands(world, to) || g.territoryId !== to.territoryId) return no('Both groups must be in the same place');
+    if (g === to || !stands(world, g) || !stands(world, to) || g.territoryId !== to.territoryId) return no('Both groups must be in the same place'); const never = apart(g, to); if (never) return never;
     if (g.squads.length + to.squads.length > MAX_GROUP_SQUADS) return no(`A group holds ${MAX_GROUP_SQUADS} squads at most`);
     blendSupply(to, g.supply, g.squads.length); to.squads.push(...g.squads); extendPlan(to); world.renumber(to, g.squads); g.squads = []; world.dropEmptyGroups(); return ok({ groupId: to.id });
   },
@@ -1080,11 +1088,11 @@ const COMMANDS = {
   disband(world, side, { squadId }) {
     const g = world.groupOfSquad(squadId); if (!g || g.side !== side) return no('That is not your squad');
     if (g.inBattle || !stands(world, g)) return no(g.inBattle ? 'This task force is in a battle' : 'This task force is on the move');
-    const i = g.squads.findIndex(s => s.id === squadId), sq = g.squads[i];
+    const i = g.squads.findIndex(s => s.id === squadId), sq = g.squads[i]; if (aimed(world, g, sq)) return no('A missile is on its way here. No battery can be sent home now');
     // Kit and vehicles go back into the depot when there is one to go to.
-    const refund = depot(world, side, g.territoryId) ? 0 : Math.round(squadValue(sq) * 0.3);
+    const refund = sq.given || depot(world, side, g.territoryId) ? 0 : Math.round(squadValue(sq) * 0.3); // what came free at the start is not for sale
     g.squads.splice(i, 1); dropFromPlan(g, sq.type); world.pay(side, refund); world.dropEmptyGroups();
     return ok({ refund });
   },
 };
-Object.assign(COMMANDS, transports.transportCommands, guns.gunCommands);
+Object.assign(COMMANDS, transports.transportCommands, guns.gunCommands, airCommands);

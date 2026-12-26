@@ -4,8 +4,9 @@ import { SIDES, other } from '../core/constants.js';
 import { clamp } from '../core/math.js';
 import { UNIT_TYPES, WORKS } from '../data/units.js';
 import { squadXp } from './roster.js';
-import { COUNT, TIDY_HOURS, copy, fields, list, men, no, ok, poor, stands } from './rules.js';
+import { COUNT, TIDY_HOURS, copy, crewed, fields, list, men, no, ok, poor, stands } from './rules.js';
 import { loads, maxLoads, spend } from './supply.js';
+import { closed } from './air.js';
 
 // World units. A gun covers about 28 km: its own sector and two or three neighbours.
 export const REACH = { guns: 700, rockets: 1150, gunships: 1300, airDefence: 600 }; // towns lie 400 to 800 apart: with less, air defence next door would cover nobody
@@ -13,7 +14,6 @@ const KIND = { battery: 'guns', rockets: 'rockets', gunship: 'gunships' };
 const JET = { missions: 2, skill: 0.5 };                                                   // one bomb, and one more a few minutes later
 export const SHELLING = { most: 3, price: 35, shells: 1, hours: 2, rest: 6, hit: 0.08, rockets: 0.11, killed: 0.35, works: 0.35, shaken: 6, worst: 0.8 };
 
-const crewed = sq => sq.soldiers.filter(m => m.status === 'ok').length > 1;
 const gap = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 export const resting = (world, sq) => (sq.restUntil || 0) > world.time;
 const flies = sq => !!UNIT_TYPES[sq.type].air || sq.type === 'gunship';
@@ -26,7 +26,7 @@ export function shooters(world, territoryId, side, kinds = ['guns']) {
     const at = world.territory(g.territoryId), far = gap(at, t);
     for (const sq of g.squads) {
       const kind = KIND[sq.type]; if (!kind || !kinds.includes(kind) || far > REACH[kind] || !crewed(sq)) continue;
-      if (kind === 'gunships' && !(at.owner === side && !at.battleId && ['base', 'air'].includes(world.landing(at.id)))) continue; // nowhere to refuel
+      if (kind === 'gunships' && !(at.owner === side && !at.battleId && ['base', 'air'].includes(world.landing(at.id)) && !closed(world, at.id))) continue; // nowhere to refuel
       // missions: how often it can fire before somebody brings new shells. skill: how well the crew knows its work, 0 to 1.
       out.push({ squadId: sq.id, groupId: g.id, name: g.name, territoryId: at.id, place: at.name, kind, missions: loads(world, sq), max: maxLoads(world, sq), skill: Math.round(clamp(squadXp(sq), 0, 1) * 100) / 100, ...(resting(world, sq) ? { resting: true } : {}) });
     }
@@ -35,7 +35,7 @@ export function shooters(world, territoryId, side, kinds = ['guns']) {
 }
 export function fireSupport(world, territoryId, side) {
   const all = shooters(world, territoryId, side, GUNS), of = kind => all.filter(e => e.kind === kind), t = world.territory(territoryId);
-  const airfields = world.held(side).filter(q => q.kind === 'airfield' && q.supplied && !q.battleId).sort((a, b) => gap(a, t) - gap(b, t)).map(q => ({ id: `field:${q.id}`, territoryId: q.id, place: q.name, name: q.name, ...JET }));
+  const airfields = world.held(side).filter(q => q.kind === 'airfield' && q.supplied && !q.battleId && !closed(world, q.id)).sort((a, b) => gap(a, t) - gap(b, t)).map(q => ({ id: `field:${q.id}`, territoryId: q.id, place: q.name, name: q.name, ...JET }));
   return {
     guns: of('guns'), rockets: of('rockets'), gunships: of('gunships'), fields: airfields.length, airfields,
     // Air defence next door covers a battle a little. Whoever is in the battle itself is on the field.

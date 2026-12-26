@@ -11,6 +11,7 @@ const ZOOM_RATE = 20;                 // how fast a zoom settles, per second
 const GLIDE = 0.16;                   // seconds a pan keeps rolling after the hand lets go
 const GLIDE_FROM = 70, GLIDE_TO = 10; // px per second: slower moves stop dead, so careful placing stays careful
 const RHO = 1.45;                     // how far a flight pulls back on its way: higher pulls back more
+const HELD = 0.2;                     // a single mission: the least share of the screen its field covers, which is as far out as a battle is drawn in full
 const NUDGE_PX = 6, NUDGE_ZOOM = 0.04; // a flight ignores less than this, so the tail of a scroll cannot cancel it
 
 // People who asked their system for less motion get jumps instead of flights, and nothing that drifts or pulses.
@@ -27,7 +28,7 @@ export function calmMotion() {
 export class Camera {
   // land: anything with w and h in world units, so the world itself will do.
   constructor(w = 1440, h = 900, land = null) {
-    this.w = w; this.h = h; this.land = { w: (land && land.w) || WORLD_W, h: (land && land.h) || WORLD_H };
+    this.w = w; this.h = h; this.land = { w: (land && land.w) || WORLD_W, h: (land && land.h) || WORLD_H }; this.held = null;
     this.x = this.land.w / 2; this.y = this.land.h / 2; this.zoom = this.minZoom; this.flight = null; this.reset();
   }
   // Another campaign on the table, perhaps on a larger map. Call it before asking for minZoom or a home view. Nothing happens when the size is the same.
@@ -35,12 +36,15 @@ export class Camera {
     const w = (land && land.w) || WORLD_W, h = (land && land.h) || WORLD_H; if (w === this.land.w && h === this.land.h) return false;
     this.land = { w, h }; this.stop(); this.x = w / 2; this.y = h / 2; this.zoom = this.minZoom; return true;
   }
+  // A single mission has no world around it. at: { x, y, w, h }, the middle of its field and its size in world units. The view stays with that
+  // field and the countryside around it. null lets go.
+  hold(at) { this.held = at || null; this.stop(); this.zoom = clamp(this.zoom, this.minZoom, MAX_ZOOM); this.keepInside(); }
   reset() {
     // log zoom still to come, and around which point
     this.zoomLeft = 0; this.anchor = { sx: this.w / 2, sy: this.h / 2 }; this.centring = false;
     this.moved = { x: 0, y: 0 }; this.speed = { x: 0, y: 0 }; this.debt = { x: 0, y: 0 }; this.idle = 1;
   }
-  get minZoom() { return Math.min(this.w / this.land.w, this.h / this.land.h); }
+  get minZoom() { const h = this.held, all = Math.min(this.w / this.land.w, this.h / this.land.h); return h ? Math.max(all, Math.sqrt(HELD * this.w * this.h / (h.w * h.h))) : all; }
   get maxZoom() { return MAX_ZOOM; }
   // True while the picture is still changing. The map waits for a steady view before it prints a sharper sheet.
   get moving() { return !!this.flight || Math.abs(this.zoomLeft) > 0.01 || Math.hypot(this.speed.x, this.speed.y) > GLIDE_FROM; }
@@ -60,6 +64,7 @@ export class Camera {
   // The centre may move so far that a strip beside the map shows: panels cover the sides, and a town under a panel
   // must still be reachable.
   limits(zoom = this.zoom) {
+    const f = this.held; if (f) return { x0: f.x - f.w / 2, x1: f.x + f.w / 2, y0: f.y - f.h / 2, y1: f.y + f.h / 2 };
     const slack = (size, share, least) => Math.min(size * 0.42, Math.max(size * share, least));
     const range = (world, size, extra) => {
       const half = size / 2 / zoom, e = extra / zoom, a = Math.min(world / 2, half - e); return [a, world - a];
@@ -138,7 +143,7 @@ export class Camera {
       this.x = p.x - (sx - this.w / 2) / this.zoom; this.y = p.y - (sy - this.h / 2) / this.zoom; this.keepInside();
     }
     if (this.centring) {
-      const k = 1 - Math.exp(-dt * 6), cx = this.land.w / 2, cy = this.land.h / 2; this.x += (cx - this.x) * k; this.y += (cy - this.y) * k;
+      const k = 1 - Math.exp(-dt * 6), cx = this.held ? this.held.x : this.land.w / 2, cy = this.held ? this.held.y : this.land.h / 2; this.x += (cx - this.x) * k; this.y += (cy - this.y) * k;
       if (Math.hypot(this.x - cx, this.y - cy) * this.zoom < 0.3) this.centring = false;
     }
     this.glide(dt);

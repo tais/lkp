@@ -5,13 +5,18 @@ const HELP = 0.45;                 // fresh enemies: how much of the first force
 const STRENGTH = 3.4, GROUND = 1.2, MISSED = 0.3, HOLD = 25, LATE = 0.8; // GROUND: for what the attacker has taken, so nothing is lost or won at the start. MISSED: some of them fall where nobody of ours can see it. LATE: from this share of the time on the clock speaks for the defender
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), sum = (list, f) => list.reduce((n, x) => n + f(x), 0);
 
+// What the player chose himself for a single mission is no secret. A little nearer to even than it is, for before the first shot nobody is winning.
+const CHOSEN = { weaker: 0.75, even: 1, stronger: 1.33 };
+export const chosen = mission => (mission ? CHOSEN[mission.enemy] : undefined);
+
+// told: how strong he is against us before anything was seen, 1 for as strong as we are.
 // { share, ours, theirs, mine, his, total, men, vehicles, key, text }. share: how much of the bar is ours, 0 to 1. ours and theirs: what is left of
 // each side against what it came with, theirs by what we saw. key: 'good', 'even', 'warn' or 'bad'.
-export function odds(battle) {
+export function odds(battle, told = (battle.spec && battle.spec.reported) || 1) {
   const { blue } = battle.sides, saw = blue.saw || { men: 0, vehicles: 0, worth: 0, arrived: 0 }, total = battle.objectives.length, own = blue.committed || 1;
   const left = battle.strengthLeft('blue');
   // The first force is the one we were told about. If we have seen more of them than that, the report was wrong.
-  const came = (blue.first || own) * ((battle.spec && battle.spec.reported) || 1), all = Math.max(came * (1 + HELP * saw.arrived), saw.worth + inSight(battle)), rest = Math.max(all * UNSEEN, all - saw.worth);
+  const came = (blue.first || own) * told, all = Math.max(came * (1 + HELP * saw.arrived), saw.worth + inSight(battle)), rest = Math.max(all * UNSEEN, all - saw.worth);
   const mine = battle.objectives.filter(o => o.owner === 'blue').length, his = battle.objectives.filter(o => o.owner === 'red').length, weAttack = battle.attacker === 'blue';
   let x = STRENGTH * Math.log(Math.max(0.02 * own, left) / rest) + MISSED + (!total ? 0 : weAttack ? GROUND * mine / total : -GROUND * (total - mine) / total);
   const late = clamp((battle.time / (battle.timeLimit || Infinity) - LATE) / (1 - LATE), 0, 1); x += (weAttack ? -3 : 3) * late;

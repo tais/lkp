@@ -1,32 +1,40 @@
-// The menu (Escape, or the button at the end of the top bar), and the parts it shares with the title screen:
+// The menu (Escape, or the button at the end of the top bar), and the parts it shares with the main menu on the title:
 // how to play, the key list and the volume control.
 import { ORDERS, SUPPORT } from '../data/units.js';
 import { h, setText, setClass, setAttr, show, onPress } from './dom.js';
 import { KEYS, SUPPORT_KEYS } from './keys.js';
-import { levelName, plural } from './format.js';
+import { levelName, missionText, plural } from './format.js';
 
 const HOW_TO = [
-  ['Zoom', 'Scroll to go from the whole world down to one street. Zoom into a battle to take command. Your lieutenant runs the ones you leave.'],
-  ['Troops', 'Press B to raise and refill task forces. Drag them to a town. Those with the same target arrive together.'],
-  ['Command', 'Click or drag to select squads. Right click the ground to move, or an enemy to fire on him.'],
-  ['Pause', 'Press Space whenever you like. You can give every order while paused.'],
-  ['Pale figures', 'Where an enemy was last seen, or reported. They fade as the news gets old. A question mark is only a noise. Any of it can be wrong.'],
-  ['Go-code', 'Press Shift and G, give orders to several squads, then press G. They all start at once.'],
-  ['Supplies', 'Lorries bring food, fuel and shells over your own roads, by themselves. Click a task force to see its line, red where it is cut.'],
-  ['Win', 'Take the enemy capital, or hold most of the towns for 6 hours. The enemy wins the same way.'],
+  ['In a battle', [
+    ['Win', 'Attack: hold every flag for 25 seconds, before the time is up. Defend: keep one. A flag goes to whoever has twice the men there. Lose too many, and your side gives up.'],
+    ['Command', 'Click or drag to select squads. Right click to move, or to fire on an enemy.'],
+    ['Pause', 'Press Space. You can still give orders.'],
+    ['Pale figures', 'Enemies as last seen. That can be old, or wrong.'],
+  ]],
+  ['In a campaign', [
+    ['Win', 'Take the enemy capital, or hold most towns for 6 hours. The enemy can too.'],
+    ['Troops', 'Press B to raise and refill them. Drag them to a town.'],
+    ['Battles', 'Zoom in to lead one. Your lieutenant leads the rest.'],
+    ['Supplies', 'Lorries bring them. A red line means the road is cut.'],
+    ['In the air', 'A drone finds guns, a missile hits them. Patriots stop both.'],
+  ], 'war-only'],
 ];
-// brief: for the title screen, where the last line would fall off a laptop.
-export const howTo = (brief = false) => h('dl.guide', null, ...HOW_TO.filter(([a]) => !brief || a !== 'Supplies').flatMap(([a, b]) => [h('dt', { text: a }), h('dd', { text: b })]));
+// Lines about the air war, for a campaign that has one, and lines about the war, which a single mission does not have. See .no-air and .no-war in style.css.
+const AIR_ONLY = new Set(['In the air', 'Your drone, on the map']), WAR_ONLY = new Set(['Reinforcements', 'Send it to that town', 'Choose several task forces', 'Choose all of them in a box', 'Next battle', 'World map', 'Raise and refill troops']);
+const line = what => (AIR_ONLY.has(what) ? { class: 'air-only', text: what } : WAR_ONLY.has(what) ? { class: 'war-only', text: what } : { text: what });
+export const howTo = () => h('div.guide', null, ...HOW_TO.map(([title, lines, cls]) => h('section', { class: cls || null }, h('h3', { text: title }), h('dl', null, ...lines.flatMap(([a, b]) => [h('dt', line(a)), h('dd', { ...line(a), text: b })])))));
 
 const KEY_LIST = [
   ['Orders', [...Object.values(ORDERS).map(o => [o.key, o.name]), [KEYS.stop, 'Stop'], ['Shift click', 'Queue it after the current order'], [KEYS.hold, 'New orders wait for your go'], [KEYS.go, 'Go'], [KEYS.floor, 'Stay downstairs, or use every floor']]],
   ['Support', Object.keys(SUPPORT).map(k => [SUPPORT_KEYS[k], SUPPORT[k].name]).concat([['Shift, key', 'All guns that are ready, on one spot']])],
   ['In a battle', [[KEYS.situation, 'Situation'], [KEYS.help, 'Reinforcements'], [KEYS.lieutenant, 'Lieutenant leads, or you'], [KEYS.radio, 'Radio'], [KEYS.radar, 'Radar map']]],
   ['Mouse', [['Click, drag', 'Select squads'], ['Right click', 'Move, or fire on an enemy'], ['Double click', 'Select every squad of that kind'], ['D, drag', 'Defend, facing that way'], ['Right drag', 'Move the map'], ['Drag a force', 'Send it to that town'], ['Shift click', 'Choose several task forces'], ['Shift drag', 'Choose all of them in a box'], ['Scroll', 'Zoom']]],
-  ['Everywhere', [[KEYS.pause, 'Pause'], [`${KEYS.slower}  ${KEYS.faster}`, 'Slower, faster'], ['1 to 0', 'Select a squad or a group, twice to go there'], ['Ctrl 1 to 9', 'Store the selection as a group'], [KEYS.begin, 'Begin the battle, or go to the chosen town'], [KEYS.nextBattle, 'Next battle'], [KEYS.world, 'World map'], [KEYS.forces || 'B', 'Raise and refill troops'], [KEYS.clear, 'Hide the panels'], [KEYS.mute, 'Sound'], ['Esc', 'Cancel, then this menu']]],
+  ['Everywhere', [[KEYS.pause, 'Pause'], [`${KEYS.slower}  ${KEYS.faster}`, 'Slower, faster'], ['1 to 0', 'Select a squad or a group, twice to go there'], ['Ctrl 1 to 9', 'Store the selection as a group'], [KEYS.begin, 'Begin the battle, or go to the chosen town'], [KEYS.nextBattle, 'Next battle'], [KEYS.world, 'World map'], [KEYS.forces || 'B', 'Raise and refill troops'], [KEYS.drone, 'Your drone, on the map'], [KEYS.clear, 'Hide the panels'], [KEYS.mute, 'Sound'], ['Esc', 'Cancel, then the menu']]],
   ['Replay', [[KEYS.enemies, 'Show enemies'], ['Esc', 'Continue']]],
 ];
-const keyList = () => h('div.key-list', null, ...KEY_LIST.map(([title, keys]) => h('section', null, h('h3', { text: title }), h('dl', null, ...keys.flatMap(([k, what]) => [h('dt', null, h('kbd', { text: k })), h('dd', { text: what })])))));
+// parts: only these, for the help of the main menu, which has less room and turns a page.
+export const keyList = (parts = null) => h('div.key-list', null, ...KEY_LIST.filter(([title]) => !parts || parts.includes(title)).map(([title, keys]) => h('section', null, h('h3', { text: title }), h('dl', null, ...keys.flatMap(([k, what]) => [h('dt', { ...line(what), text: null }, h('kbd', { text: k })), h('dd', line(what))])))));
 
 // Five steps instead of a slider: easier to hit, and you can tell somebody else which one you use.
 const STEPS = [0, 0.25, 0.5, 0.75, 1];
@@ -69,7 +77,7 @@ export class Menu {
     if (open !== was) { if (open) this.resume.focus({ preventScroll: true }); else if (this.el.contains && this.el.contains(document.activeElement)) document.activeElement.blur(); }
     if (!open) return;
     const { world } = state;
-    setText(this.where, `Day ${Math.floor(world.time / 24) + 1}, ${world.territories.filter(t => t.owner === 'blue').length} of ${world.territories.length} towns, ${levelName(state.level || world.level).toLowerCase()} level, seed ${world.seed}.`);
+    setText(this.where, world.mission ? `${missionText(world.mission, world.territory(world.mission.at).name)}.` : `Day ${Math.floor(world.time / 24) + 1}, ${world.territories.filter(t => t.owner === 'blue').length} of ${world.territories.length} towns, ${levelName(state.level || world.level).toLowerCase()} level${world.air ? ', air war' : ''}, seed ${world.seed}.`); setClass(this.el, 'no-air', !world.air); setClass(this.el, 'no-war', !!world.mission);
     this.tips.set(state.tips !== false); this.edgePan.set(this.edge.on); this.volume.set(state);
   }
 }

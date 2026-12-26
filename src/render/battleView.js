@@ -20,8 +20,9 @@ import { drawReplayShots, drawReplayBlasts, drawReplayFires, warmEffects, marksO
 import { changesBy, groundAfter, drives } from '../tactical/replay.js';
 import { bears } from '../tactical/movement.js';
 import { losTo, stopTo } from '../tactical/height.js';
-import { Supplies, loadsOf } from './supplies.js';
+import { Supplies } from './supplies.js';
 import { Foes } from './foes.js';
+import { Ours, MARK } from './ours.js';
 import { near as GRAB } from './lastseen.js';
 
 const CAPS = '"DIN Condensed", "Avenir Next Condensed", "Arial Narrow", sans-serif', TEXT = '"Avenir Next", "Segoe UI", system-ui, sans-serif';
@@ -29,15 +30,11 @@ const INK = '#1c1f1a', PAPER = '#e6dfcc', LIGHT = '#e9e6da', AMBER = '#e0a030', 
 const HALO = 'rgba(24,26,20,0.42)';                         // under pencil lines, so they hold on grass and at night
 const reach = kind => (SUPPORT[kind] && SUPPORT[kind].r) || 15, FLIES = new Set(['airstrike', 'gunship']);   // metres a call covers, and which calls an air defence can stop
 const AT_REST = new Set(['defend', 'ambush']);
-// What stands on a small plate: the number in the name of the team, in the colour of its task force. That is how the list of squads has it as well.
-const tagOf = q => (/(\d+)$/.exec(q.name || '') || [])[1] || String(q.number || ''), inOrder = (p, q) => (p.groupId === q.groupId ? tagOf(p) - tagOf(q) || p.number - q.number : (p.number || 0) - (q.number || 0));
-const LOW = 0.25, runsDry = q => !q.stores && !(q.filling > 0) && q.ammo !== undefined && q.ammo < LOW; // of their ammunition: then they say so on the radio as well
-const MARK = { dry: AMBER, pinned: AMBER, shaken: AMBER, refusing: '#d8452e', broken: '#d8452e', waiting: BLUE_PENCIL, reloading: '#a3a694' };
 const INWARD = { west: [1, 0], east: [-1, 0], north: [0, 1], south: [0, -1] };
 export const gunsOf = p => Math.max(1, p.n || 1); // batteries behind one call
 const spanOf = (kind, n) => reach(kind) * (1 + 0.14 * (Math.min(n, 8) - 1)); // the circle of n batteries on one spot: while you aim, on the plan and on its way
 const SLIDE = 0.25;                                          // seconds a plate takes to its new place
-const MANY = 10, CELL_H = 17, ROW = 6;                      // more teams than this get small plates while the whole field is on the screen
+const MANY = 10;                                             // more teams than this and the lines of their orders are thinner
 const onField = s => s.state !== 'dead' && s.state !== 'gone';
 const OUT_OF_IT = new Set(['dead', 'down', 'surrendered', 'destroyed', 'abandoned']);
 // Notes in red pencil must stay readable on desert sand as well as at night: a lighter red on a dark edge.
@@ -71,15 +68,16 @@ export class BattleView {
     this.replaying = false; this.arcs = new Map(); this.widths = new Map(); this.sights = new Map(); this.sky = null;
     // The ground as the battle began. This view may be opened much later, and the countryside around it is painted from it too.
     if (battle.map) keepOpening(battle.map);
-    this.stores = new Supplies(battle); this.crowd = false; this.packs = new Map(); this.stack = [];
+    this.stores = new Supplies(battle); this.crowd = false; this.ours = new Ours(this);
     this.dug = battle.map ? new FieldWorks(battle) : null; this.skies = null; this.colors = new Map(); this.foes = new Foes(this);
   }
+  get stack() { return this.ours.stack; }                     // the plates of our squads, each with the squads that share it
   get works() { return this.dug ? this.dug.list : []; }
   // Arrows at the edge of the screen for enemies who just came in sight where the player is not looking: see docs/CONTRACT.md.
   get edgeFoes() { return this.foes.edge; }
   dispose() {
     this.disposed = true; if (this.terrain) this.terrain.dispose();
-    if (this.bank) this.bank.dispose(); if (this.skies) this.skies.dispose(); if (this.dug) this.dug.dispose(); this.foes.dispose(); this.terrain = this.bank = this.fx = this.skies = null; this.motion.clear(); this.marks.clear(); this.labels.clear(); this.slides.clear();
+    if (this.bank) this.bank.dispose(); if (this.skies) this.skies.dispose(); if (this.dug) this.dug.dispose(); this.foes.dispose(); this.ours.dispose(); this.terrain = this.bank = this.fx = this.skies = null; this.motion.clear(); this.marks.clear(); this.labels.clear(); this.slides.clear();
     this.seen.clear(); this.arcs.clear(); this.sights.clear(); this.hits = []; this.placed = [];
   }
 
@@ -111,7 +109,7 @@ export class BattleView {
     // On a larger field the same zoom shows more of the countryside, not smaller streets: men stay men until the whole of it fits on the screen.
     const map = this.battle.map, k = this.far = clamp(256 / ((map && map.w) || 256), 0.6, 1); this.symbols = 1 - smooth(1.75 * k, 2.6 * k, s);
     let mine = 0; for (const q of this.battle.squads || []) if (q.side === 'blue' && q.active !== false) mine++; if (mine > MANY) this.crowd = true; this.brief = (this.crowd && s < 5.5) || (mine > 6 && s < 2.7);
-    this.colors.clear(); for (const g of (view && view.groups) || []) this.colors.set(g.id, groupColor(g));
+    if (view) { this.colors.clear(); for (const g of view.groups || []) this.colors.set(g.id, groupColor(g)); }   // the replay keeps the colours of the battle
     this.bank.begin(); return s;
   }
   X(x) { return this.xf.ox + x * this.xf.scale; }
@@ -238,7 +236,7 @@ export class BattleView {
     }
     ctx.restore();
   }
-  // A soft spot of light blue under the feet of our own. It carries the eye at small sizes. The enemy has a line round him instead, see foes.js.
+  // A soft spot of light blue under the feet of our own. Only a hint: what carries the eye is the line round them, see ours.js.
   // In the middle distances it lies on a contact shadow, so it stands out on a pale floor as well as in the dark.
   footing(ctx, list, r) {
     const f = clamp(1 - (this.xf.scale - 9) / 12, 0.25, 1);
@@ -253,7 +251,7 @@ export class BattleView {
         ctx.fill();
       }
     }
-    ctx.globalAlpha = this.base * f * 0.36; ctx.fillStyle = '#a9d2f5'; ctx.beginPath();
+    ctx.globalAlpha = this.base * f * 0.14; ctx.fillStyle = '#a9d2f5'; ctx.beginPath();
     for (const { s, m } of list) { if (s.side !== 'blue' || m.alpha < 0.5 || s.state === 'down') continue; const x = this.X(m.x), y = this.Y(m.y); ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU); }
     ctx.fill();
   }
@@ -333,11 +331,6 @@ export class BattleView {
   groundMarks(ctx, view) {
     const b = this.battle; if (!view) return;
     if (b.phase === 'deploy') this.deployZone(ctx, view);
-    if (this.xf.scale > 1.7 * this.far)
-      for (const id of view.selected || []) { const q = b.squad(id); if (q && q.active !== false && q.side === 'blue') this.brackets(ctx, q, 1); }
-    if (view.hoverSquad && !(view.selected && view.selected.has(view.hoverSquad)) && this.xf.scale > 1.7 * this.far) {
-      const q = b.squad(view.hoverSquad); if (q && q.side === 'blue') this.brackets(ctx, q, 0.45);
-    }
     this.stores.reach(ctx, this, view.selected || new Set(), view.hoverSquad);
   }
   box(q) { // screen rectangle around the people of a squad who can still fight
@@ -354,25 +347,6 @@ export class BattleView {
       const m = this.motion.get(c.id) || c; add(this.X(m.x), this.Y(m.y), this.car * (VEHICLE_SHAPE[c.type] || VEHICLE_SHAPE.mrap).half * 0.95);
     }
     if (x0 === Infinity) add(this.X(q.x), this.Y(q.y), 10); return { x0, y0, x1, y1, x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
-  }
-  brackets(ctx, q, a) {
-    const r = this.box(q), p = 5, x0 = r.x0 - p, y0 = r.y0 - p, x1 = r.x1 + p, y1 = r.y1 + p, l = clamp(Math.min(x1 - x0, y1 - y0) * 0.28, 6, 18);
-    const path = () => {
-      ctx.beginPath();
-      for (const [x, y, i, j] of [[x0, y0, 1, 1], [x1, y0, -1, 1], [x1, y1, -1, -1], [x0, y1, 1, -1]]) {
-        ctx.moveTo(x + i * l, y); ctx.lineTo(x, y); ctx.lineTo(x, y + j * l);
-      }
-      ctx.stroke();
-    };
-    ctx.save(); ctx.globalAlpha = this.base * a * 0.55; ctx.strokeStyle = INK; ctx.lineWidth = 4; path(); ctx.globalAlpha = this.base * a;
-    ctx.strokeStyle = a === 1 ? SELECTED : LIGHT; ctx.lineWidth = a === 1 ? 2.2 : 1.8; path();
-    ctx.lineWidth = 1.3; ctx.globalAlpha = this.base * a * 0.8; ctx.beginPath();
-    for (const id of q.soldierIds || []) {
-      const s = this.battle.soldier(id), m = this.motion.get(id);
-      if (!s || s.crew || !onField(s) || s.state === 'down' || !m) continue; const x = this.X(m.x), y = this.Y(m.y), R = this.figure * 0.62;
-      ctx.moveTo(x + Math.cos(0.5) * R, y + Math.sin(0.5) * R); ctx.arc(x, y, R, 0.5, Math.PI - 0.5);
-    }
-    ctx.stroke(); ctx.restore();
   }
   // The ground to start on. Task forces that come by different roads each have their own; with a squad selected, the others step back.
   deployZone(ctx, view) {
@@ -728,14 +702,14 @@ export class BattleView {
 
   // ---------- labels ----------
   // Picks the first spot that is free, and remembers it, so labels do not hop around.
-  // most: with less room than this the label is left out, and [null, null] comes back.
-  fit(x, y, w, h, steps, key, most = Infinity) {
+  // most: with less room than this the label is left out, and [null, null] comes back. keep: how much more it may cover before it leaves its place.
+  fit(x, y, w, h, steps, key, most = Infinity, keep = Math.min(60, w * h * 0.2)) {
     const mem = key && this.labels.get(key), cost = i => {
       const cx = x + steps[i][0], cy = y + steps[i][1]; let c = 0;
       for (const [a, b, p, q] of this.placed)
         c += Math.max(0, Math.min(cx + w / 2, a + p) - Math.max(cx - w / 2, a)) * Math.max(0, Math.min(cy + h / 2, b + q) - Math.max(cy - h / 2, b));
       if (cx - w / 2 < 2 || cx + w / 2 > this.w - 2 || cy - h / 2 < 2 || cy + h / 2 > this.h - 2) c += w * h;
-      return c + (mem && mem.i === i ? -Math.min(60, w * h * 0.2) : i * 3);
+      return c + (mem && mem.i === i ? -keep : i * 3);
     };
     let best = 0, bc = Infinity; for (let i = 0; i < steps.length; i++) { const c = cost(i); if (c < bc - 0.01) { bc = c; best = i; } }
     if (bc > most) return [null, null]; if (key) { if (mem) mem.i = best; else this.labels.set(key, { i: best }); }
@@ -756,8 +730,8 @@ export class BattleView {
     for (const q of b.squads || []) {
       if (q.side !== 'blue' || q.active === false || !this.onScreen(q.x, q.y, 12)) continue;
       if (this.symbols >= 0.5) this.placed.push([this.X(q.x) - 14, this.Y(q.y) - 10, 28, 20]);
-      else { const r = this.box(q); this.placed.push([r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0]); }
     }
+    if (this.symbols < 0.5) this.placed.push(...this.ours.rooms());
     for (const r of this.foes.last.of.values()) this.placed.push(...this.foes.last.rooms(r));
     if (b.phase !== 'deploy' || !this.zoneAt) return;
     this.zoneNames.forEach((z, i) => {
@@ -765,92 +739,7 @@ export class BattleView {
       [z.x, z.y] = this.fit(x, y, w, 22, [...steps, beside, [beside[0], 26], before, [before[0], 26]], 'zone' + i); // a narrow zone half under a panel: beside it
     });
   }
-  squadLabels(ctx, view) {
-    const b = this.battle, scale = this.xf.scale,
-      list = (b.squads || []).filter(q => q.side === 'blue' && q.active !== false && this.onScreen(q.x, q.y, 12)),
-      chosen = view.selected || new Set();
-    const boxes = new Map(list.map(q => [q.id, this.box(q)]));
-    list.sort((p, q) => (chosen.has(p.id) ? 0 : 1) - (chosen.has(q.id) ? 0 : 1)); ctx.save();
-    // From nearby only those get a small plate who stand so close together, in one house, that their full ones would lie on top of each other.
-    const near = scale >= 1.9 * this.far, small = new Set(); if (near && this.brief) for (const q of list) small.add(q.id);
-    else if (near && this.crowd) for (const q of list) { const r = boxes.get(q.id); let n = 0; for (const k of list) { const o = k !== q && boxes.get(k.id); if (o && Math.abs(o.x - r.x) < 96 && Math.abs(o.y0 - r.y0) < 38) n++; } if (n >= (this.packs.has(q.id) ? 3 : 4)) small.add(q.id); }
-    if (small.size) this.plates(ctx, view, list.filter(q => small.has(q.id)), boxes, chosen); else { this.packs.clear(); this.stack = []; }
-    for (const q of list) {
-      const r = boxes.get(q.id), sel = chosen.has(q.id), hover = view.hoverSquad === q.id, st = q.status || { key: 'ready', text: '' }, a = this.base;
-      if (this.symbols > 0.02) this.unitSymbol(ctx, q, this.X(q.x), this.Y(q.y), sel, hover, this.symbols);
-      if (small.has(q.id) && !hover && !(sel && chosen.size === 1)) continue; // its number stands on a small plate already
-      if (scale < 1.9 * this.far && !sel && !hover) {
-        this.hits.push({ kind: 'squad', id: q.id, x: this.X(q.x) - 14, y: this.Y(q.y) - 10, w: 28, h: 20 });
-        if (MARK[st.key] && st.key !== 'reloading') this.stateMark(ctx, st.key, this.X(q.x) + 18, this.Y(q.y) - 7, q); continue;
-      }
-      const men = (q.soldierIds || []).map(id => b.soldier(id)).filter(Boolean),
-        up = men.filter(s => s.state !== 'dead' && s.state !== 'down' && s.state !== 'gone').length, mark = MARK[st.key] ? st.key : runsDry(q) ? 'dry' : null,
-        name = q.name.toUpperCase();
-      ctx.font = `600 12px ${CAPS}`; if ('letterSpacing' in ctx) ctx.letterSpacing = '0.5px';
-      const nw = ctx.measureText(name).width, pips = loadsOf(q) !== null ? 30 : Math.min(men.length, 8) * 4, w = nw + pips + 29 + (mark ? 15 : 0), h = 17,
-        detail = (hover || (sel && chosen.size === 1 && (mark || st.key === 'firing'))) && st.text;
-      const up0 = this.symbols > 0.5 ? this.Y(q.y) - 20 : r.y0 - 15, dn = this.symbols > 0.5 ? 40 : r.y1 - r.y0 + 32,
-        sx = w / 2 + (r.x1 - r.x0) / 2 + 10, [fx, fy] = this.fit(this.symbols > 0.5 ? this.X(q.x) : r.x, up0, w, h,
-        [[0, 0], [0, dn], [sx, dn / 2], [-sx, dn / 2], [sx * 0.7, -6], [-sx * 0.7, -6], [0, -20]], q.id), [cx, cy] = small.has(q.id) ? [fx, fy] : this.glide(q.id, fx, fy), x = Math.round(cx - w / 2),
-        y = Math.round(cy - h / 2);
-      ctx.globalAlpha = a * (sel || hover ? 0.92 : 0.72); ctx.fillStyle = INK; ctx.beginPath(); ctx.roundRect(x, y, w, h, 2); ctx.fill();
-      ctx.globalAlpha = a; ctx.fillStyle = this.colorOf(q); ctx.fillRect(x, y, 5, h); ctx.globalAlpha = a * 0.5; ctx.fillStyle = LIGHT; ctx.fillRect(x + 5, y, 1, h); // a light edge: some of these colours are dark
-      if (sel) { ctx.globalAlpha = a; ctx.strokeStyle = SELECTED; ctx.lineWidth = 1.8; ctx.strokeRect(x - 0.5, y - 0.5, w + 1, h + 1); }
-      ctx.globalAlpha = a; ctx.strokeStyle = '#a3a694'; ctx.lineWidth = 1; strokeSymbol(ctx, symbolFor(q.type), x + 14, y + h / 2, 5.4); strikeOut(ctx, q, x + 14, y + h / 2, 6);
-      ctx.fillStyle = LIGHT; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(name, x + 23, y + h / 2 + 0.5);
-      if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
-      const loads = loadsOf(q);
-      if (loads !== null) for (let i = 0; i < 6; i++) { ctx.fillStyle = i < loads ? '#d8c48a' : 'rgba(163,166,148,0.3)'; ctx.fillRect(x + 26 + nw + i * 5, y + 5, 3.6, h - 10); }   // boxes left on the truck instead of men
-      else for (let i = 0; i < Math.min(men.length, 8); i++) {
-        ctx.fillStyle = i < up ? '#cfd6c4' : 'rgba(163,166,148,0.3)'; ctx.fillRect(x + 26 + nw + i * 4, y + 5, 2.4, h - 10);
-      }
-      if (mark) this.stateMark(ctx, mark, x + w - 9, y + h / 2, q);
-      this.hits.push({ kind: 'squad', id: q.id, x: x - 2, y: y - 2, w: w + 4, h: h + 4 });
-      if (detail) { // the reason, always: the player should be angry at the machine gun, not at the game
-        ctx.font = `500 12px ${TEXT}`;
-        const dw = ctx.measureText(st.text).width + 14, dx = clamp(cx - dw / 2, 4, Math.max(4, this.w - dw - 4)),
-          lies = at => this.placed.reduce((n, [a, c, p, u]) => n + Math.max(0, Math.min(dx + dw, a + p) - Math.max(dx, a)) * Math.max(0, Math.min(at + 18, c + u) - Math.max(at, c)), 0), over = y - 19 > 4 && cy <= r.y, // on the other side when that covers less
-          dy = y - 19 > 4 && (small.size ? lies(y - 20) + (over ? 0 : 60) <= lies(y + h + 2) + (over ? 60 : 0) : over) ? y - 20 : y + h + 2;
-        ctx.globalAlpha = a * 0.9; ctx.fillStyle = '#262a23'; ctx.beginPath(); ctx.roundRect(dx, dy, dw, 18, 2); ctx.fill(); ctx.globalAlpha = a;
-        ctx.fillStyle = mark ? (MARK[mark] === '#d8452e' ? '#f08a76' : mark === 'waiting' ? '#a9cdf0' : '#efc274') : '#c9c9ba';
-        ctx.fillText(st.text, dx + 7, dy + 9.5); this.placed.push([dx, dy, dw, 18]);
-      }
-    }
-    ctx.restore();
-  }
-  // Twenty teams at once: a plate is only the number and what kind of team it is, and teams that stand close together share one, number beside number. The full plate comes with the mouse, or when one team is chosen. Who shares a plate stays on it until they are well apart.
-  plates(ctx, view, list, boxes, chosen) {
-    const b = this.battle, wide = q => (tagOf(q).length > 1 ? 22 : 18), h = CELL_H, at = c => { c.w = c.ids.length < 2 ? wide(c.ids[0]) + 17 : c.ids.length * 22 + 4; c.x = c.sx / c.ids.length; c.y = (c.sy / c.ids.length + c.top) / 2 - h / 2; };
-    const packs = [...list].sort((p, q) => (p.number || 0) - (q.number || 0)).map(q => { const r = boxes.get(q.id), c = { ids: [q], sx: r.x, sy: r.y0 - 3, top: r.y0 - 3, x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1 }; at(c); return c; });
-    const old = this.packs, near = (p, q) => { if (p.ids.length + q.ids.length > ROW) return false; const k = old.get(p.ids[0].id) !== undefined && old.get(p.ids[0].id) === old.get(q.ids[0].id) ? 9 : 1; return Math.abs(p.x - q.x) < (p.w + q.w) / 2 + k && Math.abs(p.y - q.y) < h + k; };
-    for (let again = true; again;) { // the two that lie closest go first, so a plate gathers neighbours and not a chain across the field
-      again = false; let best = Infinity, pi = -1, pj = -1; for (let i = 0; i < packs.length; i++) for (let j = i + 1; j < packs.length; j++) if (near(packs[i], packs[j])) { const d = dist(packs[i].x, packs[i].y, packs[j].x, packs[j].y); if (d < best) { best = d; pi = i; pj = j; } }
-      if (pi >= 0) { const p = packs[pi], q = packs[pj]; p.x0 = Math.min(p.x0, q.x0); p.y0 = Math.min(p.y0, q.y0); p.x1 = Math.max(p.x1, q.x1); p.y1 = Math.max(p.y1, q.y1); p.ids.push(...q.ids); p.sx += q.sx; p.sy += q.sy; p.top = Math.min(p.top, q.top); at(p); packs.splice(pj, 1); again = true; }
-    }
-    this.packs = new Map(); this.stack = packs;
-    for (const c of packs) {
-      const first = c.ids.reduce((p, q) => ((q.number || 0) < (p.number || 0) ? q : p)).id; for (const q of c.ids) this.packs.set(q.id, first); { const lead = new Map(); for (const q of c.ids) lead.set(q.groupId, Math.min(lead.get(q.groupId) ?? Infinity, q.number || 0)); c.ids.sort((p, q) => lead.get(p.groupId) - lead.get(q.groupId) || inOrder(p, q)); } const { w } = c, one = c.ids.length < 2, aside = w / 2 + 10;
-      const [cx, cy] = this.fit(c.x, c.y, w, h, [[0, 0], [0, -h - 1], [aside, 12], [-aside, 12], [0, -2 * h - 2], [w * 0.55, -h - 1], [-w * 0.55, -h - 1], [0, h + 26], [aside, 30], [-aside, 30], [0, -3 * h - 3], [0, 2 * h + 28]], 'p' + first), x = Math.round(cx - w / 2), y = Math.round(cy - h / 2);
-      // Teams that join or part slide there number by number, each on a piece of plate of its own until all of them have arrived.
-      const cells = c.ids.map((q, i) => this.glide(q.id, ...this.cellAt(c, i, x, y))), off = cells.map(([p, r], i) => { const [u, v] = this.cellAt(c, i, x, y); return [p - u, r - v]; }), moves = off.some(([p, r]) => Math.abs(p) + Math.abs(r) > 0.5);
-      // A plate that had to step aside has a hair to where its teams are. Which number is who shows with the mouse on it.
-      const ex = clamp(cx, c.x0 + 3, c.x1 - 3), ey = clamp(cy, c.y0 + 3, c.y1 - 3), px = clamp(ex, x + 2, x + w - 2), py = clamp(ey, y, y + h); if (!moves && Math.hypot(ex - px, ey - py) > 22) { ctx.lineWidth = 1; ctx.strokeStyle = LIGHT; ctx.globalAlpha = this.base * 0.6; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(ex, ey); ctx.stroke(); }
-      ctx.globalAlpha = this.base * 0.78; ctx.fillStyle = INK; ctx.beginPath(); if (moves) for (const [mx, my] of cells) ctx.roundRect(Math.round(mx) - (one ? w : 24) / 2, Math.round(my) - h / 2, one ? w : 24, h, 2); else ctx.roundRect(x, y, w, h, 2); ctx.fill(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      c.ids.forEach((q, i) => {
-        const [mx, my] = moves ? cells[i].map(Math.round) : this.cellAt(c, i, x, y), cw = one ? w : 22, l = moves || !one ? mx - cw / 2 : x, t = my - CELL_H / 2, sel = chosen.has(q.id), hover = view.hoverSquad === q.id, st = MARK[q.status && q.status.key], men = (q.soldierIds || []).length, up = (q.soldierIds || []).reduce((n, id) => { const s = b.soldier(id); return n + (s && s.state !== 'dead' && s.state !== 'down' && s.state !== 'gone' ? 1 : 0); }, 0);
-        ctx.globalAlpha = this.base; if (sel || hover) { ctx.fillStyle = sel ? '#4b4425' : '#3a3f36'; ctx.fillRect(l + 1, t + 1, cw - 2, CELL_H - 2); }
-        ctx.fillStyle = this.colorOf(q); ctx.fillRect(l + 1, t + 1, cw - 2, 3); ctx.fillStyle = sel ? SELECTED : LIGHT; ctx.font = `700 12.5px ${CAPS}`; ctx.fillText(tagOf(q), one ? l + w - wide(q) / 2 - 1 : mx, my + 1);
-        if (one) { ctx.strokeStyle = '#c9ccbc'; ctx.lineWidth = 1; strokeSymbol(ctx, symbolFor(q.type), l + 11, my + 1.4, 5); strikeOut(ctx, q, l + 11, my + 1.4, 5.5); }
-        // Along the foot: how much of the team is left, in the colour of its trouble when it has any.
-        ctx.fillStyle = 'rgba(163,166,148,0.28)'; ctx.fillRect(l + 2, t + CELL_H - 3, cw - 4, 2); ctx.fillStyle = st && q.status.key !== 'reloading' ? st : '#a9b29c'; ctx.fillRect(l + 2, t + CELL_H - 3, (cw - 4) * (men ? up / men : 1), 2);
-        if (runsDry(q)) this.cartridge(ctx, l + cw - 4, my + 0.5);
-        if (sel) { ctx.strokeStyle = SELECTED; ctx.lineWidth = 1.4; ctx.strokeRect(l + 0.5, t + 0.5, cw - 1, CELL_H - 1); }
-        this.hits.push({ kind: 'squad', id: q.id, x: l, y: t, w: cw, h: CELL_H });
-      });
-    }
-  }
   cartridge(ctx, x, y) { ctx.fillStyle = AMBER; ctx.fillRect(x - 1.3, y - 1.5, 2.6, 5.5); ctx.beginPath(); ctx.moveTo(x - 1.3, y - 2); ctx.lineTo(x, y - 5); ctx.lineTo(x + 1.3, y - 2); ctx.closePath(); ctx.fill(); }   // short of ammunition
-  cellAt(c, i, x, y) { return [c.ids.length < 2 ? x + c.w / 2 : x + 2 + (i + 0.5) * 22, y + CELL_H / 2]; }
   stateMark(ctx, key, x, y, q) {
     ctx.save(); ctx.globalAlpha = this.base; ctx.strokeStyle = MARK[key]; ctx.fillStyle = MARK[key]; ctx.lineWidth = 1.8; ctx.lineCap = 'round';
     ctx.lineJoin = 'round'; ctx.beginPath();
@@ -897,11 +786,11 @@ export class BattleView {
     const t = this.terrain;
     ctx.save(); this.lightAt(b.time || 0); this.track(dt);
     if (fx && fx.marks.length) { for (const d of fx.marks) t.addDecal(d); fx.marks.length = 0; }
-    t.update(3.5, this.v, xf.scale * this.dpr); if (this.warm && t.ready && this.warm.next().done) this.warm = null;
+    t.update(!t.ready && (b.phase === 'deploy' || view.planning) ? 16 : 3.5, this.v, xf.scale * this.dpr); if (this.warm && t.ready && this.warm.next().done) this.warm = null; // while nobody moves, the first coat of paint may take more of a frame
     const now = b.time || 0, beat = now + Math.min(0.1, this.since), fly = this.skies.list.length > 0, night = this.sky.night; if (this.dug) this.dug.look(dt, t.known); this.stores.look(this);
     this.field(ctx, view, dt, fx, this.openRoofs(view), now); ctx.globalAlpha = this.base; if (fly) this.skies.shadows(ctx, xf, this.dpr, beat, night);
     if (fx) { ctx.globalAlpha = this.base; fx.draw(ctx, xf, 'air'); }
-    if (this.symbols < 0.5) this.ghosts(ctx); ctx.globalAlpha = this.base; if (fly) this.skies.draw(ctx, xf, this.dpr, beat); this.tint(ctx); this.nightEyes(ctx); ctx.globalAlpha = this.base;
+    if (this.symbols < 0.5) this.ghosts(ctx); if (night <= 0.25) this.ours.lines(ctx, view); ctx.globalAlpha = this.base; if (fly) this.skies.draw(ctx, xf, this.dpr, beat); this.tint(ctx); this.nightEyes(ctx); if (night > 0.25) this.ours.lines(ctx, view); ctx.globalAlpha = this.base;
     if (fly && night > 0.25) this.skies.draw(ctx, xf, this.dpr, beat, 0.34 * night); if (fly) this.skies.lights(ctx, xf, beat, night);
     if (fx) { ctx.globalAlpha = this.base; fx.draw(ctx, xf, 'glow'); }
     ctx.globalAlpha = this.base; if (this.works.length) this.dug.draw(ctx, this, view); this.placeNames(ctx); this.objectives(ctx, null); ctx.globalAlpha = this.base;
@@ -909,7 +798,7 @@ export class BattleView {
     this.contactsNow = mine.contacts || []; this.foes.claim(this.contactsNow); this.foes.shadows(ctx); this.foes.rings(ctx); this.foes.place(view); ctx.globalAlpha = this.base; this.reserve(ctx, b); if (b.phase === 'deploy') this.expected(ctx, view.expected); this.orders(ctx, view); this.planned(ctx, view); this.support(ctx);
     drawUpstairs(ctx, xf, this.men); ctx.globalAlpha = this.base;
     this.contacts(ctx, mine.contacts || [], view, b.time || 0, dt); if (this.symbols < 0.5) this.foes.front(ctx); this.foes.plates(ctx, view); ctx.globalAlpha = this.base; if (fx) this.incoming(ctx, fx.warnings || []); this.drones(ctx);
-    ctx.globalAlpha = this.base; if (fly) this.pilots(ctx, now); ctx.globalAlpha = this.base; if (this.symbols < 0.5) this.stores.draw(ctx, this); ctx.globalAlpha = this.base; this.squadLabels(ctx, view); if (this.works.length) { ctx.globalAlpha = this.base; this.dug.names(ctx, this, view); }
+    ctx.globalAlpha = this.base; if (fly) this.pilots(ctx, now); ctx.globalAlpha = this.base; if (this.symbols < 0.5) this.stores.draw(ctx, this); ctx.globalAlpha = this.base; this.ours.labels(ctx, view); if (this.works.length) { ctx.globalAlpha = this.base; this.dug.names(ctx, this, view); }
     ctx.globalAlpha = this.base; this.foes.edges(ctx, this.covers); this.armed(ctx, view);
     if (b.phase === 'deploy' && this.zoneAt)
       for (const z of this.zoneNames) pencilText(ctx, z.text, z.x, z.y, { color: '#a9cdf0', size: 18, align: 'center', seed: 4, halo: 'rgba(24,26,20,0.75)', alpha: z.on ? 1 : 0.6 });
@@ -960,12 +849,12 @@ export class BattleView {
       if (this.onScreen(c.x, c.y, 9)) (c.state === 'destroyed' ? this.wrecks : this.cars).push({ c: car, m, own: c.side === 'blue' });
     }
     const shots = (sample.shots || []).filter(shown); this.foes.gather(sample.time || 0, shots);
-    t.update(rec ? 7 : 3.5, this.v, xf.scale * this.dpr); this.skies.show((sample.aircraft || []).filter(a => foes || a.side !== 'red')); this.field(ctx, null, dt, null, this.openRoofs(null), sample.time); ctx.globalAlpha = this.base; this.skies.shadows(ctx, xf, this.dpr, sample.time, this.sky.night); this.ghosts(ctx);
-    ctx.globalAlpha = this.base; this.skies.draw(ctx, xf, this.dpr, sample.time); this.tint(ctx); this.nightEyes(ctx); ctx.globalAlpha = this.base; if (this.sky.night > 0.25) this.skies.draw(ctx, xf, this.dpr, sample.time, 0.34 * this.sky.night); this.skies.lights(ctx, xf, sample.time, this.sky.night);
+    t.update(rec ? 7 : 3.5, this.v, xf.scale * this.dpr); this.skies.show((sample.aircraft || []).filter(a => foes || a.side !== 'red')); this.field(ctx, null, dt, null, this.openRoofs(null), sample.time); ctx.globalAlpha = this.base; this.skies.shadows(ctx, xf, this.dpr, sample.time, this.sky.night); this.ghosts(ctx); if (this.sky.night <= 0.25) this.ours.lines(ctx, null);
+    ctx.globalAlpha = this.base; this.skies.draw(ctx, xf, this.dpr, sample.time); this.tint(ctx); this.nightEyes(ctx); if (this.sky.night > 0.25) this.ours.lines(ctx, null); ctx.globalAlpha = this.base; if (this.sky.night > 0.25) this.skies.draw(ctx, xf, this.dpr, sample.time, 0.34 * this.sky.night); this.skies.lights(ctx, xf, sample.time, this.sky.night);
     ctx.globalAlpha = this.base; if (this.symbols < 0.5) drawReplayFires(ctx, xf, [...this.wrecks.map(w => w.c), ...(b.crashes || []).filter(c => c.time <= sample.time && sample.time - c.time < 90), ...this.skies.list.filter(q => q.a.state === 'falling').map(q => q.m)], sample.time);
     drawReplayBlasts(ctx, xf, sample.explosions || []); drawReplayShots(ctx, xf, shots); ctx.globalAlpha = this.base; this.placeNames(ctx);
     this.objectives(ctx, sample.objectives || {}); ctx.globalAlpha = this.base;
-    this.foes.place(); this.replaySquads(ctx, sample);
+    this.foes.place(); this.ours.replay(ctx, sample);
     const one = spot && this.reportAt(sample.contacts || [], spot); if (one) this.contacts(ctx, [one], null, sample.time, dt, true);
     ctx.globalAlpha = this.base; if (this.symbols < 0.5) this.foes.front(ctx); this.foes.plates(ctx, null, id => symbolFor((b.squad && b.squad(id) || {}).type || 'infantry'));
     ctx.restore();
@@ -974,24 +863,6 @@ export class BattleView {
     const id = typeof spot === 'object' ? spot.id : spot, own = id !== undefined && list.find(c => c.id === id); if (own) return own; if (typeof spot !== 'object' || spot.x === undefined) return null;
     if (spot.kind) return spot;                                       // a report the caller has kept himself
     let best = null, bd = 45; for (const c of list) { const d = dist(c.x, c.y, spot.x, spot.y); if (d < bd) { bd = d; best = c; } } return best;
-  }
-  replaySquads(ctx, sample) { // the names of our own teams
-    const by = new Map(), b = this.battle;
-    for (const s of [...(sample.soldiers || []), ...(sample.vehicles || [])]) {
-      if (s.side !== 'blue' || s.crew || !s.squadId || ['dead', 'gone', 'down', 'destroyed'].includes(s.state)) continue;
-      let g = by.get(s.squadId); if (!g) by.set(s.squadId, g = { x: 0, y: 0, n: 0 }); g.x += s.x; g.y += s.y; g.n++;
-    }
-    for (const [id, g] of by) {
-      const q = b.squad ? b.squad(id) : null, x = this.X(g.x / g.n), y = this.Y(g.y / g.n);
-      if (!q || x < -40 || y < -40 || x > this.w + 40 || y > this.h + 40) continue;
-      if (this.symbols > 0.02) this.unitSymbol(ctx, { type: q.type }, x, y, false, false, this.symbols);
-      if (this.xf.scale < 2.2 * this.far) continue; ctx.save(); // a large field on a small screen still shows men, so it shows who they are
-      ctx.globalAlpha = this.base * 0.85; ctx.font = `600 11px ${CAPS}`;
-      const name = q.name.toUpperCase(), w = ctx.measureText(name).width + 11,
-        [cx, cy] = this.fit(x, y - 18 - this.man * 0.6, w, 14, [[0, 0], [0, 36 + this.man], [w, 14], [-w, 14]], 'r' + id);
-      ctx.fillStyle = INK; ctx.fillRect(cx - w / 2, cy - 7, w, 14); ctx.fillStyle = SIDE.blue; ctx.fillRect(cx - w / 2, cy - 7, 3, 14);
-      ctx.fillStyle = LIGHT; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(name, cx - w / 2 + 7, cy + 0.5); ctx.restore();
-    }
   }
 
   // ---------- what is under the mouse ----------

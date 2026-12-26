@@ -36,19 +36,20 @@ const homeGroup = w => w.groups.find(g => g.side === 'blue' && !g.move && !g.inB
 // ---------- title and end ----------
 test('the title offers three levels in honest terms, with normal chosen', () => {
   const s = setup(); s.state.started = false; s.ui.showTitle({ canContinue: false, seed: 77 }); const el = s.q('.title'), on = () => el.querySelector('.choice').querySelectorAll('button').filter(b => b.getAttribute('aria-checked') === 'true').map(b => b.textContent);
-  assert.deepEqual(on(), ['Normal']); assert.ok(el.textContent.includes(LEVELS.normal.desc)); press(byText(el, 'Hard')); assert.deepEqual(on(), ['Hard']); assert.ok(el.textContent.includes(LEVELS.hard.desc)); assert.ok(!el.textContent.includes(LEVELS.normal.desc));
-  el.querySelector('form').dispatch('submit'); assert.deepEqual(s.last('newGame'), ['newGame', 77, 'hard', 'normal']);
+  s.ui.title.turn('campaign'); const line = () => el.querySelector('.choice-line').textContent; assert.deepEqual([LEVELS.normal.groups, LEVELS.hard.groups], [5, 6]);
+  assert.deepEqual(on(), ['Normal']); assert.equal(line(), 'Level, normal. Five enemy groups for every three of yours.'); press(byText(el, 'Hard')); assert.deepEqual(on(), ['Hard']); assert.match(line(), /^Level, hard\. Six enemy groups for every three of yours\./);
+  el.querySelector('form').dispatch('submit'); assert.deepEqual(s.last('newGame'), ['newGame', 77, 'hard', 'normal', false, false]);
   s.ui.showTitle({ level: 'easy' }); assert.deepEqual(on(), ['Easy']); s.ui.showTitle({ level: 'no such thing' }); assert.deepEqual(on(), ['Normal']);
 });
 test('next to the level stands the size of the map, in as few words', () => {
   const s = setup(); s.state.started = false; s.ui.showTitle({ canContinue: false, seed: 77 }); const el = s.q('.title'), box = el.querySelectorAll('.choice')[1], on = () => box.querySelectorAll('button').filter(b => b.getAttribute('aria-checked') === 'true').map(b => b.textContent); assert.equal(box.getAttribute('aria-label'), 'Map');
-  assert.deepEqual(box.querySelectorAll('button').map(b => b.textContent), Object.values(SIZES).map(z => z.name)); assert.deepEqual(on(), ['Normal']); assert.ok(el.textContent.includes(SIZES.normal.desc)); press(byText(box, 'Large')); assert.deepEqual(on(), ['Large']); assert.ok(el.textContent.includes(SIZES.large.desc));
-  el.querySelector('form').dispatch('submit'); assert.deepEqual(s.last('newGame'), ['newGame', 77, 'normal', 'large']); s.ui.showTitle({ size: 'small' }); assert.deepEqual(on(), ['Small']);
+  assert.deepEqual(box.querySelectorAll('button').map(b => b.textContent), Object.values(SIZES).map(z => z.name)); assert.deepEqual(on(), ['Normal']); s.ui.title.turn('campaign'); press(byText(box, 'Large')); assert.deepEqual(on(), ['Large']); assert.equal(el.querySelector('.choice-line').textContent, `Map, large. ${SIZES.large.towns} towns, ${SIZES.large.need} to win. Two hours or more.`);
+  el.querySelector('form').dispatch('submit'); assert.deepEqual(s.last('newGame'), ['newGame', 77, 'normal', 'large', false, false]); s.ui.showTitle({ size: 'small' }); assert.deepEqual(on(), ['Small']);
 });
 test('the title says what is saved, and a replaced campaign can come back', () => {
   const s = setup(), saved = { day: 6, held: 9, towns: 20, level: 'normal', seed: 8102, battles: ['Kelvik', 'Dunberg'] }; s.ui.showTitle({ canContinue: true, seed: 5, saved, previous: { day: 1, held: 1, level: 'easy', seed: 77, battles: [] } });
-  assert.match(s.q('.saved').textContent, /Continue campaignDay 6, 9 of 20 towns, normal level, seed 8102\. Fighting at Kelvik and Dunberg\./); assert.match(s.q('.undo').textContent, /Replaced: day 1, 1 town, easy level, seed 77\./);
-  press(byText(s.root, 'Bring it back')); assert.ok(s.last('undoNewGame')); s.ui.showTitle({ canContinue: false, seed: 5 }); assert.ok(!shown(s.q('.saved')) && !shown(s.q('.undo'))); s.ui.showTitle({ canContinue: true, seed: 5 }); assert.ok(shown(s.q('.saved')), 'an old game loop that sends no summary');
+  const cont = s.ui.title.cont.el; assert.equal(cont.textContent.replace(/\u00a0/g, ' '), 'ContinueDay 6, 9 of 20 towns, normal level, 2 battles'); s.ui.title.turn('campaign'); assert.match(s.q('.undo').textContent, /Replaced: day 1, 1 town, easy level, seed 77\./);
+  press(byText(s.root, 'Bring it back')); assert.ok(s.last('undoNewGame')); s.ui.showTitle({ canContinue: false, seed: 5 }); assert.ok(!shown(cont)); s.ui.title.turn('campaign'); assert.ok(!shown(s.q('.undo'))); s.ui.showTitle({ canContinue: true, seed: 5 }); assert.ok(shown(cont), 'an old game loop that sends no summary');
 });
 test('the end screen names the level', () => { const s = setup({ world: createWorld(9, { level: 'hard' }) }); s.frame(); s.ui.showEnd({ winner: 'red', reason: 'capital', world: s.world }); assert.match(s.q('.end').textContent, /LevelHardMapSmall/); });
 
@@ -121,7 +122,7 @@ test('a fire order that found no shot says so', () => {
 test('first orders before the battle: the bar says so, and which places lie further forward', () => {
   const s = inBattle({ phase: 'deploy' }), text = () => s.q('.deploybar').querySelector('p').textContent; const mill = s.b.objectives.find(o => /mill/.test(o.name)); s.b.sides.blue.zone = { x: 0, y: 0, w: 60, h: 192, spots: [{ x: mill.x, y: mill.y, r: 20 }] }; s.frame(); assert.match(text(), /You can man the mill too\./); s.b.sides.blue.zone.spots.push({ x: 90, y: 40, r: 7, works: true }); s.frame(); assert.match(text(), /You can man the mill and your field works too\./); s.b.sides.blue.zone.spots = []; s.frame(); assert.doesNotMatch(text(), /You can man/);
   s.view.armed = 'move'; s.frame(0.01); assert.match(text(), /^Move: click where/); assert.ok(!shown(s.q('.order-hint'))); s.view.armed = null; s.frame(0.01); assert.match(text(), /^Right click inside your zone/);
-  s.b.spec.attacker = 'blue'; s.frame(); assert.match(text(), /^Right click inside your zone to place them\. Opening fire: Z or C\.$/); s.b.sides.blue.planned = [{ kind: 'artillery', x: 1, y: 1 }]; s.frame(); assert.equal(text(), 'Opening fire: 1 battery. Click a cross to take it back.');
+  s.b.spec.attacker = 'blue'; s.frame(); assert.match(text(), /^Right click inside your zone to place squads\. Opening fire: Z or C\.$/); s.b.sides.blue.planned = [{ kind: 'artillery', x: 1, y: 1 }]; s.frame(); assert.equal(text(), 'Opening fire: 1 battery. Click a cross to take it back.');
   assert.ok(shown(s.q('.deploybar')) && s.q('.sel').hasAttribute('hidden')); // style.css keeps its room, so Begin stays where it is
 });
 test('before the first contact the panel says where he should come from', () => {
@@ -186,7 +187,7 @@ test('the pencil step ends with a fire order of your own, and losses bring one m
   s.world.log.push({ side: 'blue', by: 'p1', cmd: { type: 'refill' } }); many(); assert.ok(!shown(el)); assert.equal(store.get('lkp.after'), 'done'); assert.equal(store.get('lkp.coach'), '3', 'the battle steps are not finished'); assert.equal(s.last('setTips'), undefined);
 });
 test('tips switched on again start from the beginning', () => {
-  const s = inBattle({}, { coach: '' }); s.state.tips = true; s.ui.coach.at = [4, 4, 99]; s.frame(); assert.ok(shown(s.q('.coach'))); press(s.root.querySelectorAll('button').find(b => b.getAttribute('aria-label') === 'Close the tips')); assert.deepEqual(s.last('setTips'), ['setTips', false]); s.state.tips = false; s.frame(); assert.ok(!shown(s.q('.coach'))); s.state.tips = true; s.frame(); assert.match(s.q('.coach').textContent, /1 of 6/); assert.deepEqual(s.ui.coach.at, [0, 0, 0]);
+  const s = inBattle({}, { coach: '' }); s.state.tips = true; s.ui.coach.at = [4, 4, 99]; s.frame(); assert.ok(shown(s.q('.coach'))); press(s.root.querySelectorAll('button').find(b => b.getAttribute('aria-label') === 'Close the tips')); assert.deepEqual(s.last('setTips'), ['setTips', false]); s.state.tips = false; s.frame(); assert.ok(!shown(s.q('.coach'))); s.state.tips = true; s.frame(); assert.match(s.q('.coach').textContent, /1 of 6/); assert.deepEqual(s.ui.coach.at, [0, 0, 0, 0]);
   const old = inBattle(); old.state.tips = true; old.frame(); assert.ok(!shown(old.q('.coach')), 'what was read in an earlier session stays read');
 });
 test('restoring a battle shows how far it is, and the map margins name their panels', () => {

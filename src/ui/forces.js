@@ -3,6 +3,7 @@
 // The game decides when it is open (state.forces, see docs/CONTRACT.md) and stops the clock meanwhile.
 import { UNIT_TYPES } from '../data/units.js';
 import { MAX_GROUP_SQUADS } from '../core/constants.js';
+import { isDrone, droneRule, closed } from '../world/air.js';
 import { h, setText, setClass, setAttr, setHtml, setEnabled, show, onPress, KeyedList } from './dom.js';
 import { icon, unitIcon } from './icons.js';
 import { tip } from './tooltip.js';
@@ -11,7 +12,7 @@ import { toggle } from './menu.js';
 import { num, plural, idOf, shortHours } from './format.js';
 import { ownGroups, placeName, shortName, groupWhere, chosenIds, fillMix, makeChip, setChip, STOPS, KitRow, SquadLine, PriceButton, refillState, trainState, transportText, carrierIcon, CARRIER, tightName, typesText, supplyState, convoyFor, convoyText, groupsToCome } from './troops.js';
 
-const FULL = MAX_GROUP_SQUADS, BROKE = /^Needs [\d,]+ more point/, NO_ROAD = /^No road/;
+const ALONE = 'A drone flies alone', FULL = MAX_GROUP_SQUADS, BROKE = /^Needs [\d,]+ more point/, NO_ROAD = /^No road/;
 // What a unit is good for, and one thing to remember about it. The whole story is in the text under the mouse.
 const UNITS = {
   rifle: ['Against infantry', 'Steady in any job'], assault: ['Against men in houses', 'Fast, weak in the open'], mg: ['Against men in the open', 'Pins what it sees, slow'],
@@ -20,9 +21,10 @@ const UNITS = {
   mrap: ['Against infantry', 'Rifles cannot hurt it'], ifv: ['Against men, vehicles', 'No match for a tank'], tank: ['Against tanks, vehicles', 'Half blind in a town'],
   truck: ['Supplies and shells', 'Fills up teams in battle'], aa: ['Against aircraft', 'Frightens infantry too'], cmdv: ['Steadies teams near it', 'Guns fire sooner, closer'],
   battery: ['Shells and smoke', 'Reaches 28 km'], rockets: ['Against men in the open', 'One salvo a battle, 46 km'], gunship: ['Against tanks, vehicles', 'From an airfield, 52 km'],
+  uav: ['Finds columns and guns', 'Any town, flies alone'], patriot: ['Stops missiles, drones', 'Reaches 28 km'],
 };
 const KINDS = [['Infantry', d => d.kind === 'infantry' && !d.offMap], ['Vehicles', d => d.kind === 'vehicle'], ['Long range, never on the battlefield', d => !!d.offMap]];
-const LIST = Object.keys(UNIT_TYPES).filter(t => UNIT_TYPES[t].sides.includes('blue')), INDEX = t => { const i = Object.keys(UNITS).indexOf(t); return i < 0 ? 99 : i; };
+const OURS = Object.keys(UNIT_TYPES).filter(t => UNIT_TYPES[t].sides.includes('blue')), LIST = OURS.filter(t => !UNIT_TYPES[t].airWar), AIR = OURS.filter(t => UNIT_TYPES[t].airWar), INDEX = t => { const i = Object.keys(UNITS).indexOf(t); return i < 0 ? 99 : i; };
 export const PACKAGES = [
   { name: 'Infantry platoon', units: ['rifle', 'rifle', 'mg'], text: 'Takes a town nobody defends, and holds it.' },
   { name: 'Tank hunters', units: ['at', 'at', 'rifle'], text: 'Two missile teams, and somebody to guard them.' },
@@ -49,20 +51,21 @@ export class ForcesScreen {
       row.el = tip(onPress(h('button.site', null, row.icon, row.name, row.time, row.sub), () => { this.site = row.s.id; redo(); }, () => ctx.say(`${row.s.name}: ${row.s.why.toLowerCase()}.`)), () => ({ title: `${row.s.name}, ${LANDS[row.s.how].name.toLowerCase()}`, text: LAND_TIP[row.s.how], note: row.s.why ? `${row.s.why}.` : this.target ? `There in ${shortHours(row.s.hours)}, the way by truck included.` : '', tone: row.s.why ? 'warn' : '' }));
       return row;
     }, (row, s) => {
-      row.s = s; const L = LANDS[s.how], on = s.id === this.site; setHtml(row.icon, icon(L.icon)); setText(row.name, s.name); setText(row.time, s.why ? '' : shortHours(s.hours)); setText(row.sub, s.why || (s.how === 'base' ? 'Capital, everything' : `${L.name}, ${L.text}`));
+      row.s = s; const L = LANDS[s.how], on = s.id === this.site; setHtml(row.icon, icon(L.icon)); setText(row.name, s.name); setText(row.time, s.why ? '' : shortHours(s.hours)); setText(row.sub, s.left ? `Runway closed, ${shortHours(s.left)}` : s.why || (s.how === 'base' ? 'Capital, everything' : `${L.name}, ${L.text}`));
       setClass(row.sub, 'warn', !!s.why); setClass(row.el, 'is-on', on); setAttr(row.el, 'aria-pressed', on ? 'true' : 'false'); setEnabled(row.el, !s.why);
     });
     this.packs = PACKAGES.map(p => {
       const cost = h('span.cost'), el = onPress(h('button.pack', null, h('span.pack-name', { text: p.name }), h('span.strip', null, ...p.units.map(u => h('span.mix', { html: unitIcon(u) }))), cost), () => this.add(p.units), () => ctx.say(`${this.why(p.units)}.`));
       tip(el, () => { const why = this.why(p.units); return { title: p.name, text: `${typesText(p.units)}. ${p.text}`, note: why ? `${why}.` : 'Click to add them.', tone: why ? 'warn' : '' }; }); return { p, el, cost };
     });
-    this.cards = [...LIST].sort((a, b) => INDEX(a) - INDEX(b)).map(type => {
+    const makeCard = type => {
       const d = UNIT_TYPES[type], [good, line] = UNITS[type] || [d.desc, ''], cost = h('span.cost'), count = h('span.unit-count'), note = h('span.unit-line'), against = h('span.unit-good', { text: good });
-      const el = onPress(h('button.unit-card', null, h('span.squad-icon', { html: unitIcon(type) }), h('span.unit-name', { text: { mg: 'Machine gun', battery: 'Howitzer battery', gunship: 'Attack helicopters' }[type] || tightName(type) }), count, cost, against, note), () => this.add([type]), () => ctx.say(`${this.why([type])}.`));
+      const el = onPress(h('button.unit-card', null, h('span.squad-icon', { html: unitIcon(type) }), h('span.unit-name', { text: { mg: 'Machine gun', battery: 'Howitzer battery', gunship: 'Attack helicopters' }[type] || tightName(type) }), count, cost, against, note), e => { if (type === 'uav') e.told = true; this.add([type]); }, () => ctx.say(`${this.why([type])}.`));
       tip(el, () => { const why = this.why([type]); return { title: d.name, text: d.desc, note: why ? `${why}.` : `${this.price(type)} points. Click to add it.`, tone: why ? 'warn' : '' }; });
       return { type, el, cost, count, note, line, d };
-    });
-    const sections = KINDS.map(([title, is]) => [h('h3', { text: title }), h('div.unit-grid', { role: 'group', 'aria-label': title }, ...this.cards.filter(c => is(c.d)).map(c => c.el))]).flat();
+    };
+    this.cards = [...LIST].sort((a, b) => INDEX(a) - INDEX(b)).map(makeCard); this.airCards = AIR.map(makeCard); this.hasAir = false; // those two lie in a drawer until there is an air war
+    const sections = KINDS.map(([title, is]) => [h('h3', { text: title }), this.grid = h('div.unit-grid', { role: 'group', 'aria-label': title }, ...this.cards.filter(c => is(c.d)).map(c => c.el))]).flat();
     // ---- right
     this.chip = makeChip(); this.name = h('h2'); this.where = h('p.fine'); this.size = h('span.head-note');
     this.auto = toggle('Refill by itself', () => { const g = this.group(); if (g) ctx.actions.worldCommand({ type: 'auto', groupId: g.id, on: !g.autoRefill }); redo(); }); tip(this.auto.el, { title: 'Refill by itself', text: AUTO });
@@ -117,7 +120,7 @@ export class ForcesScreen {
     const works = new Set(world.landingSites('blue').map(t => t.id)), rank = { base: 0, sea: 1, air: 2 };
     return world.held('blue').filter(t => world.landing(t.id)).map(t => {
       const ask = world.canRaise(t.id, ['rifle'], this.target), why = !works.has(t.id) ? (ask.reason && !BROKE.test(ask.reason) && !NO_ROAD.test(ask.reason) && !/full$/.test(ask.reason) ? ask.reason : 'There is fighting here') : NO_ROAD.test(ask.reason || '') ? `No open road to ${this.shortTarget()}` : null;
-      return { id: t.id, name: t.name, how: world.landing(t.id), hours: ask.hours, why };
+      return { id: t.id, name: t.name, how: world.landing(t.id), hours: ask.hours, why, left: closed(world, t.id) };
     }).sort((a, b) => rank[a.how] - rank[b.how]);
   }
 
@@ -126,7 +129,8 @@ export class ForcesScreen {
   // A task force that is still on its way has no group yet, only transports that carry its name.
   incoming(id) { return id ? this.state.world.incoming(id) : []; }
   taken(id) { const g = ownGroups(this.state.world).find(o => o.id === id); return (g ? g.squads.length : 0) + this.incoming(id).reduce((n, t) => n + t.squads.length, 0); }
-  room(id) { return Math.max(0, FULL - this.taken(id)); } // two task forces that merged may expect more than there is room for
+  room(id) { return this.alone(id) ? 0 : Math.max(0, FULL - this.taken(id)); } // two task forces that merged may expect more than there is room for
+  alone(id) { const g = id && this.state.world.group(id); return !!g && isDrone(g) || this.incoming(id).some(isDrone); }
   targetName() { const g = this.group(), t = this.incoming(this.target)[0]; return g ? g.name : t && t.newGroup ? t.newGroup.name : 'New task force'; }
   shortTarget() { return shortName({ name: this.targetName() }); }
   choose(id) {
@@ -138,10 +142,12 @@ export class ForcesScreen {
   // Why these cannot be added, or null. Too few points is no reason: planning costs nothing.
   why(types) {
     const { world } = this.state, room = this.room(this.target) - this.picks.length; if (!this.site) return 'Nothing can land right now';
-    const no = types.find(u => !world.canLand(this.site, u)); if (no) return UNIT_TYPES[no].air ? 'Helicopters need an airfield or the capital' : 'Too heavy to fly in. Use a port or the capital';
-    return room >= types.length ? null : room > 0 ? `There is room for ${room} more` : this.target ? `${this.shortTarget()} is full, with ten squads` : 'A task force holds ten squads at most';
+    if (this.picks.includes('uav')) return `${ALONE}. Send it first`;
+    if (types[0] === 'uav') { if (this.picks.length) return `${ALONE}. Send the others first`; const rule = droneRule(world, 'blue', types, null); if (rule) return rule; }
+    const no = types.find(u => !world.canLand(this.site, u)); if (no) return UNIT_TYPES[no].air ? `${world.air ? 'Drones and helicopters' : 'Helicopters'} need an airfield or the capital` : 'Too heavy to fly in. Use a port or the capital';
+    return types[0] === 'uav' || room >= types.length ? null : room > 0 ? `There is room for ${room} more` : this.target ? `${this.shortTarget()} is full, with ten squads` : 'A task force holds ten squads at most';
   }
-  add(types) { const why = this.why(types); if (why) this.ctx.say(`${why}.`); else this.picks.push(...types); this.slow(this.state); }
+  add(types) { const why = this.why(types); if (why) this.ctx.say(`${why}.`); else { if (types[0] === 'uav') this.target = null; this.picks.push(...types); } this.slow(this.state); } // a drone is always a new task force
   drop(i) { this.picks.splice(i, 1); this.slow(this.state); }
   send() {
     this.slow(this.state); if (this.block) { this.ctx.say(this.block); return; }
@@ -159,13 +165,13 @@ export class ForcesScreen {
   makeRow() {
     const row = { e: null, chip: makeChip(), name: h('span.group-name'), count: h('span.group-count'), where: h('span.group-where'), strip: h('span.strip'), text: h('span'), low: h('span.group-low', { html: icon('supply') }) }; row.where.append(row.text, row.low);
     row.refill = new PriceButton(this.ctx, 'Refill', 'refill', refillState); row.train = new PriceButton(this.ctx, 'Train', 'train', trainState);
-    row.btn = tip(onPress(h('button.force-row', null, row.chip, row.name, row.count, row.where, row.strip), () => this.choose(row.e.id)), () => ({ title: row.e.name, text: `${typesText(row.e.squads.map(s => s.type)) || 'Nobody yet'}. ${row.e.g ? `${groupWhere(this.state.world, row.e.g)}. ${row.feed.text}.${row.feed.shells ? ` ${row.feed.shells.text}.` : ''}${row.lorry ? ` ${row.lorry.what} on the way, ${row.lorry.when}.` : ''}` : row.e.note}`, note: 'Click to add squads to it.' }));
+    row.btn = tip(onPress(h('button.force-row', null, row.chip, row.name, row.count, row.where, row.strip), () => this.choose(row.e.id), () => this.ctx.say(`${ALONE}.`)), () => (row.lone ? { title: row.e.name, text: `${row.e.g ? groupWhere(this.state.world, row.e.g) : row.e.note}.`, note: `${ALONE}.` } : { title: row.e.name, text: `${typesText(row.e.squads.map(s => s.type)) || 'Nobody yet'}. ${row.e.g ? `${groupWhere(this.state.world, row.e.g)}. ${row.feed.text}.${row.feed.shells ? ` ${row.feed.shells.text}.` : ''}${row.lorry ? ` ${row.lorry.what} on the way, ${row.lorry.when}.` : ''}` : row.e.note}`, note: 'Click to add squads to it.' }));
     row.el = h('li', null, row.btn, row.tools = h('div.force-buttons', null, row.refill.el, row.train.el)); return row;
   }
   fillRow(row, e) {
-    row.e = e; const { world } = this.state, on = this.target === e.id; setText(row.name, shortName(e)); setChip(row.chip, e); setText(row.count, `${e.squads.length}/${FULL}`); setText(row.text, e.g ? groupWhere(world, e.g, true) : e.note); setClass(row.where, 'warn', !!(e.g && e.g.inBattle)); row.feed = e.g && supplyState(world, e.g); const c = e.g && convoyFor(world, e.g.id), low = row.feed ? row.feed.tone || (row.feed.shells && row.feed.shells.tone) || '' : ''; row.lorry = c && convoyText(world, c); show(row.low, !!low || !!c); setClass(row.low, 'bad', low === 'bad'); setClass(row.low, 'plan', !!c); // a lorry in amber: short of something. In blue: it is on its way
-    const late = e.g ? this.incoming(e.id).flatMap(t => t.squads) : []; fillMix(row.strip, e.squads, { late, free: Math.max(0, FULL - e.squads.length - late.length) }); // here he fills them up, so the free places stay in sight
-    setClass(row.el, 'is-chosen', on); setAttr(row.btn, 'aria-pressed', on ? 'true' : 'false'); setClass(row.el, 'is-coming', !e.g); show(row.tools, !!e.g); if (!e.g) return;
+    row.e = e; const { world } = this.state, on = this.target === e.id, lone = row.lone = isDrone(e); setEnabled(row.btn, !lone); setText(row.name, shortName(e)); setChip(row.chip, e); setText(row.count, lone ? '' : `${e.squads.length}/${FULL}`); setText(row.text, e.g ? groupWhere(world, e.g, true) : e.note); setClass(row.where, 'warn', !!(e.g && e.g.inBattle)); row.feed = e.g && supplyState(world, e.g); const c = e.g && convoyFor(world, e.g.id), low = row.feed ? row.feed.tone || (row.feed.shells && row.feed.shells.tone) || '' : ''; row.lorry = c && convoyText(world, c); show(row.low, !lone && (!!low || !!c)); setClass(row.low, 'bad', low === 'bad'); setClass(row.low, 'plan', !!c); // a lorry in amber: short of something. In blue: it is on its way
+    const late = e.g ? this.incoming(e.id).flatMap(t => t.squads) : []; fillMix(row.strip, e.squads, { late, free: lone ? 0 : Math.max(0, FULL - e.squads.length - late.length) }); // here he fills them up, so the free places stay in sight
+    setClass(row.el, 'is-chosen', on); setAttr(row.btn, 'aria-pressed', on ? 'true' : 'false'); setClass(row.el, 'is-coming', !e.g); show(row.tools, !!e.g && !lone); if (!e.g || lone) return;
     // Only what there is to do. A task force that is complete needs no button that says so, but its row stays as high: the buttons under it would jump.
     const r = row.refill.set(world, e.g), t = row.train.set(world, e.g); show(row.refill.el, !r.idle); show(row.train.el, !t.idle); setText(row.train.name, t.busy ? 'Training' : 'Train');
   }
@@ -185,17 +191,18 @@ export class ForcesScreen {
     const sites = this.siteList(world); if (!sites.some(s => s.id === this.site && !s.why)) this.pickSite(); this.sites.sync(sites, s => s.id); show(this.noSite, !this.site);
     const asked = this.asksFor && !world.landing(this.asksFor) && !this.target && this.site; const full = !this.room(this.target); show(this.siteNote, !!asked || full); setClass(this.siteNote, 'warn', full); if (full) setText(this.siteNote, `${this.targetName()} is full, with ten squads. Choose another one on the left, or a new task force.`); else if (asked) setText(this.siteNote, `Nothing lands at ${placeName(world, this.asksFor)}. ${placeName(world, this.site)} is the nearest place where it does.`);
     for (const p of this.packs) { setText(p.cost, this.site ? p.p.units.reduce((n, u) => n + this.price(u), 0) : ''); setEnabled(p.el, !this.why(p.p.units)); }
-    for (const c of this.cards) {
-      const why = this.why([c.type]), land = this.site && !world.canLand(this.site, c.type), n = this.picks.filter(t => t === c.type).length;
-      setText(c.cost, this.site ? this.price(c.type) : UNIT_TYPES[c.type].cost); setEnabled(c.el, !why); setText(c.note, land ? (c.d.air ? 'Needs an airfield' : 'Too heavy to fly in') : c.line); setClass(c.note, 'warn', !!land); setText(c.count, n ? `${n}\u00d7` : ''); show(c.count, n > 0);
+    if (this.hasAir !== !!world.air) { this.hasAir = !!world.air; for (const c of this.airCards) if (this.hasAir) this.grid.append(c.el); else c.el.remove(); } // the grid of the last kind
+    for (const c of this.hasAir ? [...this.cards, ...this.airCards] : this.cards) {
+      const why = this.why([c.type]), land = this.site && !world.canLand(this.site, c.type), n = this.picks.filter(t => t === c.type).length, most = c.type === 'uav' && !this.picks.length && droneRule(world, 'blue', ['uav'], null);
+      setText(c.cost, this.site ? this.price(c.type) : UNIT_TYPES[c.type].cost); setEnabled(c.el, !why); setText(c.note, most ? most.replace(/^.*\. /, '') : land ? (c.d.air ? 'Needs an airfield' : 'Too heavy to fly in') : c.line); setClass(c.note, 'warn', !!land || !!most); setText(c.count, n ? `${n}\u00d7` : ''); show(c.count, n > 0);
     }
     // right
     const g = this.group(), coming = this.incoming(this.target), first = coming[0], look = g || (first && first.newGroup); setText(this.name, this.targetName()); show(this.chip, !!look); if (look) setChip(this.chip, look);
-    const here = g ? g.squads : [], road = coming.flatMap(t => t.squads.map(sq => ({ sq, t }))), used = here.length + road.length + this.picks.length; setText(this.size, `${used} of ${FULL}`); show(this.tools, !!g); show(this.where, !!look);
+    const here = g ? g.squads : [], road = coming.flatMap(t => t.squads.map(sq => ({ sq, t }))), used = here.length + road.length + this.picks.length; const lone = this.picks.includes('uav'); setText(this.size, lone ? '' : `${used} of ${FULL}`); show(this.tools, !!g); show(this.where, !!look);
     if (g) { setText(this.where, `${groupWhere(world, g)}.`); this.auto.set(!!g.autoRefill); this.allKits.set(world, g); } else if (first) setText(this.where, `${CARRIER[first.by]} to ${placeName(world, first.siteId)}, ${shortHours(first.left)}.`);
     this.placeRows.sync([
       ...here.map(sq => ({ kind: 'have', key: sq.id, sq })), ...road.map(({ sq, t }) => ({ kind: 'coming', key: sq.id, sq, t })), ...this.picks.map((type, i) => ({ kind: 'pick', type, i, key: `${type}${i}` })),
-      ...Array.from({ length: Math.max(0, FULL - used) }, (_, i) => ({ kind: 'empty', key: `e${i}`, text: i ? '' : used ? 'Room for more' : 'Click a unit to add it' })),
+      ...Array.from({ length: lone ? 0 : Math.max(0, FULL - used) }, (_, i) => ({ kind: 'empty', key: `e${i}`, text: i ? '' : used ? 'Room for more' : 'Click a unit to add it' })),
     ], e => `${e.kind}${e.key}`);
     const types = [...here.map(s => s.type), ...road.map(r => r.sq.type), ...this.picks]; show(this.stopBox, types.some(t => !UNIT_TYPES[t].offMap)); // guns and helicopters never stand on the field, so nobody has to get past them
     for (const o of this.stops) { o.on = types.some(t => o.s.can(UNIT_TYPES[t], t)); setHtml(o.mark, icon(o.on ? 'ready' : 'close')); setClass(o.el, 'dim', !o.on); }

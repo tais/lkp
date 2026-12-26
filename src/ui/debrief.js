@@ -26,7 +26,10 @@ export class Debrief {
     this.replace = tip(onPress(h('button.quiet', { text: 'Refill' }), () => this.replaceLosses(), () => actions.worldCommand && this.data && this.replaceLosses()), 'New men, care for the wounded, spare parts and lost squads. They come to the task force by themselves.');
     this.cost = h('div.row.replace-row', null, this.replace, this.costText);
     this.done = tip(onPress(h('button.primary', { text: 'Continue' }), () => this.close()), { title: 'Continue', key: 'Esc', text: 'Back to the map.' });
-    this.sheet = h('section.panel.sheet', { 'aria-label': 'After the battle', tabindex: '-1' }, h('div.sheet-body', null, this.title, this.why, this.stats, this.changeHead, this.changes, this.cost, this.squadHead, this.squadNote, this.squads, this.legend, this.men, this.momentHead, this.moments), h('footer', null, this.done));
+    // After a single mission there is no map to go back to: once more, the choices, or the title.
+    const way = (how, text, kind, help) => tip(onPress(h(`button.${kind}`, { text }), () => this.close(how)), help);
+    this.after = h('div.row.after-mission', { hidden: '' }, way('again', 'Again', 'primary', { title: 'Again', key: 'Enter', text: 'The same choices, in a new place.' }), way('another', 'Another mission', 'quiet', { title: 'Another mission', text: 'Back to the choices.' }), way('title', 'Main menu', 'quiet', { title: 'Main menu', key: 'Esc', text: 'Back to the title.' }));
+    this.sheet = h('section.panel.sheet', { 'aria-label': 'After the battle', tabindex: '-1' }, h('div.sheet-body', null, this.title, this.why, this.stats, this.changeHead, this.changes, this.cost, this.squadHead, this.squadNote, this.squads, this.legend, this.men, this.momentHead, this.moments), h('footer', null, this.done, this.after));
 
     this.play = tip(onPress(h('button.square', { html: icon('play') }), () => this.toggle()), () => ({ title: this.now().playing ? 'Pause the replay' : 'Play the replay', key: KEYS.pause }));
     this.speeds = SPEEDS.map(n => onPress(h('button.square.speed', { text: `${n}x`, 'aria-label': `Replay speed ${n} times` }), () => this.send({ speed: n })));
@@ -40,10 +43,10 @@ export class Debrief {
   get isOpen() { return !!this.data; }
 
   // change: what world.applyResult() says the battle did to the campaign.
-  open({ battle, result, moments = [], territory = null, change = null }, onClose) {
+  open({ battle, result, moments = [], territory = null, change = null, mission = null }, onClose) {
     const name = (territory && territory.name) || battle.spec.name, r = resultText(result, battle.spec, name, !!battle.sides.blue.delegated), hit = losses(battle, result), theirs = losses(battle, result, 'red'), away = change ? change.losses : {};
     const duration = (battle.recorder && battle.recorder.duration) || result.duration || 1;
-    this.data = { battle, result, moments, duration, change }; this.onClose = onClose;
+    this.data = { battle, result, moments, duration, change }; this.onClose = onClose; this.single = !!mission; show(this.done, !mission); show(this.after, !!mission);
     this.local = { time: 0, playing: false, speed: 2, enemies: true };
     setText(this.title, r.title); setClass(this.sheet, 'is-won', r.won); setText(this.why, r.why);
     this.stats.replaceChildren(...[
@@ -115,7 +118,8 @@ export class Debrief {
   toggle() { this.send({ play: !this.now().playing }); }
   // Start a few seconds early, so you see the moment coming. When it is about a wrong report, that one report is on the map as long as you are there.
   goTo(m) { this.send({ seek: Math.max(0, m.time - 5), play: true, focus: { x: m.x, y: m.y }, about: ABOUT_REPORT.has(m.kind) ? { x: m.x, y: m.y, time: m.time } : null }); }
-  close() { if (!this.data) return; const done = this.onClose; this.data = null; this.onClose = null; this.shared = null; show(this.el, false); if (done) done(); }
+  // how: the way on after a single mission, 'again', 'another' or 'title'.
+  close(how = 'title') { if (!this.data) return; const done = this.onClose; this.data = null; this.onClose = null; this.shared = null; show(this.el, false); if (done) done(this.single ? how : undefined); }
 
   fast(state, dt) {
     if (!this.data) return;
@@ -129,7 +133,7 @@ export class Debrief {
   }
   // on: what has the keyboard focus. Enter belongs to it when it is a button.
   key(code, on) {
-    if (code === 'Escape' || (code === 'Enter' && !isControl(on))) this.close(); else if (code === 'Space') this.toggle(); else if (code === 'Key' + KEYS.enemies) this.send({ enemies: !this.now().enemies });
+    if (code === 'Escape' || (code === 'Enter' && !isControl(on))) this.close(code === 'Enter' ? 'again' : 'title'); else if (code === 'Space') this.toggle(); else if (code === 'Key' + KEYS.enemies) this.send({ enemies: !this.now().enemies });
     else return false;
     return true;
   }

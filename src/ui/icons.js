@@ -27,6 +27,8 @@ const UNITS = {
   battery: FRAME + dot(12, 12, 3),
   rockets: FRAME + p('M8.2 11.6L12 8l3.8 3.6M8.2 14.8l3.8-3.6 3.8 3.6') + dot(12, 16.2, 1.2),
   gunship: FRAME + solid('M5.8 8.6L12 12l-6.2 3.4zM18.2 8.6L12 12l6.2 3.4z'),
+  uav: FRAME + p('M4.5 11.5h15M12 8.5v7M9.5 15.5h5'),
+  patriot: FRAME + p('M4.5 18.5c0-7 3.7-10.5 7.5-10.5s7.5 3.5 7.5 10.5M12 17v-5.6M10 13.4l2-2 2 2'),
   engineer: FRAME + p('M6.5 15.5v-5h11v5M12 10.5v5'),
   drone: FRAME + p('M5.5 10.5l6.5 3.5 6.5-3.5') + dot(12, 14),
   command: FRAME + solid('M2.5 5.5h19v4h-19z') + p('M2.5 18.5V23'),

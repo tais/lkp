@@ -6,6 +6,8 @@ import { Details, Gauges, onWheels } from './details.js';
 import { SIGNS, FLAG } from './signs.js';
 import { lostRide } from './hand.js';
 import { shiftClicks } from './troops.js';
+import { closed } from '../world/air.js';
+import { hours } from '../world/rules.js';
 import { floorsHere } from '../tactical/height.js';
 import { h, setText, setClass, setAttr, setStyle, setHtml, setEnabled, show, onPress, KeyedList } from './dom.js';
 import { icon, unitIcon } from './icons.js';
@@ -13,7 +15,7 @@ import { tip } from './tooltip.js';
 import { spectateTip, autoTip } from './callout.js';
 import { KEYS, SUPPORT_KEYS } from './keys.js';
 import {
-  mmss, plural, squadLine, moraleTone, contactCounts, contactLine, cap, xpWord, xpPips, listText, expectedLine, countdownText, num,
+  mmss, plural, squadLine, moraleTone, contactCounts, contactLine, cap, xpWord, xpPips, listText, expectedLine, countdownText, num, goalWords,
 } from './format.js';
 
 const pct = v => `${Math.round(Math.max(0, Math.min(100, v)) / 2) * 2}%`; // 2 % steps keep the bars from repainting constantly
@@ -35,11 +37,13 @@ function standing(B) {
   const alike = new Map(); for (const t of list) { const k = `${name(t)}|${say(t)}`; alike.set(k, { t, n: (alike.get(k) || { n: 0 }).n + 1 }); } const rows = [...alike.values()];
   return rows.slice(0, 5).map(({ t, n }) => `${name(t) ? `${name(t)}: ` : ''}${n > 1 ? `${n} times ` : ''}${say(t)}.`).map(cap).join(' ') + (rows.length > 5 ? ` And ${rows.length - 5} more.` : '');
 }
+// In an air war our airfields may all be closed. The battle only knows that nothing flies, the world knows why.
+const shutField = (world, kind) => { if (!world || !world.air || !['airstrike', 'recon', 'gunship'].includes(kind)) return null; const l = world.held('blue').filter(t => t.kind === 'airfield' && t.supplied && !t.battleId && (kind !== 'gunship' || world.groups.some(g => g.side === 'blue' && g.territoryId === t.id && g.squads.some(q => q.type === 'gunship')))), first = l.map(t => ({ t, left: closed(world, t.id) })).sort((a, b) => a.left - b.left)[0]; return first && first.left ? `The runway at ${first.t.name} is closed for ${hours(first.left)}` : null; };
 // Why this cannot be called now, or null. Whoever attacks may plan guns, smoke and rockets while the squads are being placed.
-export function supportWhy(battle, kind) {
+export function supportWhy(battle, kind, world = null) {
   const K = SUPPORT[kind], own = battle.sides.blue, early = battle.phase === 'deploy'; if (!K) return 'Unknown support';
   if (!early && battle.phase !== 'live') return 'The battle is over'; if (own.withdrawing) return 'The force is withdrawing';
-  const nobody = typeof battle.cannotCall === 'function' && battle.cannotCall('blue', kind); if (nobody) return nobody;
+  const nobody = typeof battle.cannotCall === 'function' && battle.cannotCall('blue', kind); if (nobody) return (/^No (airfield|battery in range and|helicopters)/.test(nobody) && shutField(world, kind)) || nobody;
   return early && !(K.opening && battle.spec && battle.spec.attacker === 'blue') ? 'Available once the battle begins' : null;
 }
 // Is there anybody who fires it for us in this battle?
@@ -65,10 +69,10 @@ export class OrderBar {
     // A dot for every battery, or one bar for a crowd: full is ready, hollow is reloading with a line that fills up, struck out has nothing left. The number is what they can still do together.
     this.support = Object.keys(SUPPORT).map(kind => {
       const s = SUPPORT[kind], left = h('span.key-left'), dots = h('span.key-dots', { 'aria-hidden': 'true' }), eta = h('span.key-eta'), row = { kind, left, dots, eta };
-      row.el = this.key(SUPPORT_ICON[kind] || kind, s.name, SUPPORT_KEYS[kind], e => actions.support(kind, !!(e && e.shiftKey)), () => supportWhy(this.state.battle, kind), s.short); row.el.classList.add('support'); row.el.append(dots, left, eta);
+      row.el = this.key(SUPPORT_ICON[kind] || kind, s.name, SUPPORT_KEYS[kind], e => actions.support(kind, !!(e && e.shiftKey)), () => supportWhy(this.state.battle, kind, this.state.world), s.short); row.el.classList.add('support'); row.el.append(dots, left, eta);
       row.tubes = new KeyedList(dots, () => { const bar = h('i'); return { bar, el: h('b', null, bar) }; }, (d, t) => { setAttr(d.el, 'data-s', t.state); setStyle(d.bar, 'width', t.state === 'reload' ? pct(Math.max(6, 100 * t.part)) : t.state === 'share' ? pct(100 * t.part) : '0%'); });
       tip(row.el, () => {
-        const b = this.state.battle, why = supportWhy(b, kind), sky = skyThreat(b, kind), early = b.phase === 'deploy' && s.opening && b.spec.attacker === 'blue', B = batteryOf(b, kind);
+        const b = this.state.battle, why = supportWhy(b, kind, this.state.world), sky = skyThreat(b, kind), early = b.phase === 'deploy' && s.opening && b.spec.attacker === 'blue', B = batteryOf(b, kind);
         return { title: s.name, key: SUPPORT_KEYS[kind], text: `${s.desc} ${early ? 'Planned now, it lands a few seconds after you begin.' : `Arrives after ${Math.round(delayOf(b, kind))}\u00a0s.`}${B && B.total > 1 && s.all ? ` Hold Shift and ${B.total === 2 ? 'both' : `all ${B.total}`} go for the same spot.` : ''}`, note: `${why ? `${why}. ` : sky ? `${sky}. It may not come through. ` : ''}${standing(B)}`, tone: why || sky ? 'warn' : '' };
       });
       return row;
@@ -82,7 +86,7 @@ export class OrderBar {
     this.begin = tip(onPress(h('button.primary', { text: 'Begin' }), () => actions.begin()), { title: 'Begin', key: KEYS.begin, text: 'Start the battle with your squads where they stand.' });
     this.deployText = tip(h('p'), () => this.deployText.textContent); const place = () => this.state.battle.spec.territoryId;
     this.watch = tip(onPress(h('button.quiet', { text: 'Spectate' }), () => actions.spectate(place())), spectateTip); this.auto = tip(onPress(h('button.quiet', { text: 'Auto-resolve' }), () => actions.autoResolve(place())), autoTip);
-    this.deploy = h('section.panel.deploybar', { 'aria-label': 'Deployment', hidden: '' }, h('h2', { text: 'Place your squads' }), this.deployText, this.begin, this.watch, this.auto);
+    this.goal = [h('span'), h('span')]; this.deploy = h('section.panel.deploybar', { 'aria-label': 'Deployment', hidden: '' }, h('h2', null, this.goal[0], ' ', this.goal[1]), this.deployText, this.begin, this.watch, this.auto);
   }
   // why: a press on a button that does nothing now says this.
   key(glyph, name, hot, fn, why = null, label = null) {
@@ -118,7 +122,8 @@ export class OrderBar {
       setText(s.eta, eta < Infinity ? `${Math.max(0, Math.ceil(eta))} s` : '');
     }
     show(this.calls, this.support.some(s => offered(b, s.kind))); // nobody to call, so no empty box either
-    if (this.deploying) { const fire = this.opening(b, own); this.deployInfo = (own.planned || []).length && fire ? fire : `Right click inside your zone to place them.${this.outside(b)}${fire && ` ${fire}`}`; if (!this.said) setText(this.deployText, this.deployInfo); }
+    if (this.deploying) goalWords(b).forEach((text, i) => setText(this.goal[i], text));
+    if (this.deploying) { const fire = this.opening(b, own); this.deployInfo = (own.planned || []).length && fire ? fire : `Right click inside your zone to place squads.${this.outside(b)}${fire && ` ${fire}`}`; if (!this.said) setText(this.deployText, this.deployInfo); }
   }
   // What is planned, or that something can be: only for whoever attacks.
   opening(b, own) {
@@ -201,8 +206,8 @@ export class Situation {
     for (const [el, on] of tags) show(el, on); if (typeof b.cannotCall === 'function') { setClass(this.rockets, 'dim', !!b.cannotCall('blue', 'rockets')); setClass(this.helis, 'dim', !!b.cannotCall('blue', 'gunship')); } show(this.fireRow, tags.some(t => t[1])); if (w) setText(this.dugText, `${w.ours ? 'Dug in' : 'They are dug in'}: ${w.text}`);
     if (F) { const at = [...new Set(F.guns.map(g => g.place))]; setText(this.gunText, F.guns.length ? `Guns at ${at.join(', ')}` : 'No guns in range'); setClass(this.guns, 'warn', !F.guns.length); }
     const coming = (state.columns || []).filter(c => c.side === 'red'); this.theirRows.sync(coming, c => c.key); show(this.theirs, coming.length > 0);
-    const side = state.world.sides.blue, war = state.ended ? null : countdownText(state.standing || state.world.standing()); setText(this.world, `${state.clockText ? `${state.clockText.replace(/\s+/g, ' ')}. ` : ''}${plural(Math.round(side.points || 0), 'point')}, +${num(side.income)} an hour.`);
-    show(this.war, !!war); if (war) { setText(this.war, `${war.title}. ${war.text}`); setClass(this.war, 'warn', !war.ours); }
+    const single = !!state.world.mission, side = state.world.sides.blue, war = state.ended || single ? null : countdownText(state.standing || state.world.standing()); setText(this.world, `${state.clockText ? `${state.clockText.replace(/\s+/g, ' ')}. ` : ''}${plural(Math.round(side.points || 0), 'point')}, +${num(side.income)} an hour.`);
+    show(this.world, !single); show(this.war, !!war); if (war) { setText(this.war, `${war.title}. ${war.text}`); setClass(this.war, 'warn', !war.ours); }
     setStyle(this.morale, 'width', pct(own.forceMorale)); setAttr(this.morale, 'data-tone', moraleTone(own.forceMorale)); setText(this.moraleText, own.casualties ? `${own.casualties} hit` : 'no losses');
     const hover = state.view.hoverContact && own.contacts.find(c => c.id === state.view.hoverContact);
     if (hover) {

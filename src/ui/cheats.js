@@ -1,4 +1,5 @@
 // Help from above, for trying things out. Everything here goes through actions.cheat(name, on).
+// state.cheats: the switches that are on, and `off` when the campaign was started without cheats. An older save does not have that word.
 import { h, setText, setClass, setAttr, setEnabled, show, onPress } from './dom.js';
 import { icon } from './icons.js';
 import { tip } from './tooltip.js';
@@ -29,6 +30,7 @@ export class CheatPanel {
   }
   toggle(on = !this.open) { this.open = on; show(this.el, on); setClass(this.button, 'is-on', on); }
   slow(state) {
+    const none = !!(state.cheats || {}).off || !!(state.world && state.world.mission); show(this.button, !none); if (none && this.open) this.toggle(false); // chosen at the start of a campaign, for all of it. A single mission has none
     this.state = state; if (!this.open) return; const on = state.cheats || {}, own = state.world && state.world.sides.blue;
     for (const s of this.switches) { setClass(s.el, 'is-on', !!on[s.key]); setAttr(s.el, 'aria-checked', on[s.key] ? 'true' : 'false'); }
     for (const p of this.presses) if (p.key === 'win') setEnabled(p.el, !!state.battle && state.battle.phase === 'live');

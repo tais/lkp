@@ -60,11 +60,11 @@ test('the mouse on a number brings the full plate and moves nothing, a chosen te
 test('numbers that join or leave a shared plate slide to their new place', () => {
   const b = real(), a = picture(b, {}, { n: 4 }), { bv } = a, c = new FakeCanvas(1440, 900).getContext('2d'), xf = whole(b), at = () => new Map(bv.hits.filter(h => h.kind === 'squad').map(h => [h.id, [h.x + h.w / 2, h.y + h.h / 2]])), row = bv.stack.find(k => k.ids.length > 1), q = row.ids.at(-1);
   const go = () => bv.draw(c, xf, { selected: new Set(), mouse: { sx: -99, sy: -99 }, planning: false, groups: GROUPS }, 1 / 60, null); go(); let was = at(); const from = was.get(q.id); q.y += 30; for (const id of q.soldierIds) b.soldier(id).y += 30; for (const v of b.vehicles) if (v.squadId === q.id) v.y += 30; let most = 0;
-  for (let i = 0; i < 20; i++) { go(); const now = at(); assert.equal(now.size, 20); for (const [id, p] of now) most = Math.max(most, Math.hypot(p[0] - was.get(id)[0], p[1] - was.get(id)[1])); was = now; } assert.ok(was.get(q.id)[1] - from[1] > 60, 'he has gone there'); assert.ok(most < 45, `${most} px in one picture`);
+  for (let i = 0; i < 20; i++) { go(); const now = at(); assert.equal(now.size, 20); for (const [id, p] of now) most = Math.max(most, Math.hypot(p[0] - was.get(id)[0], p[1] - was.get(id)[1])); was = now; } assert.ok(Math.abs(was.get(q.id)[1] - bv.box(q).y0) < 26, 'he has gone there, right above his men'); assert.notDeepEqual(was.get(q.id), from); assert.ok(most < 45, `${most} px in one picture`);
   const still = at(); go(); assert.deepEqual(at(), still);
 });
-test('ten teams on a small field look as they always did', () => {
-  const b = real({ field: 'small', n: 10 }), p = picture(b); assert.equal(p.texts.filter(t => /^CASTLE/.test(t)).length, 10); assert.equal(p.bv.stack.length, 0);
+test('ten teams on a small field have the same small plates: a number each, and no names', () => {
+  const b = real({ field: 'small', n: 10 }), p = picture(b); assert.equal(p.texts.filter(t => /^CASTLE/.test(t)).length, 0); assert.equal(new Set(p.bv.hits.filter(h => h.kind === 'squad').map(h => h.id)).size, 10); assert.equal(p.bv.stack.reduce((n, c) => n + c.ids.length, 0), 10);
 });
 test('who runs dry has a cartridge on the plate, and nobody else', () => {
   const b = real(), amber = p => p.c.calls.filter(q => q[0] === 'fillRect' && q[2].fillStyle === '#e0a030' && q[1][2] === 2.6).length, bv = new BattleView(b); assert.equal(amber(picture(b, {}, { bv })), 0); b.squadsOf('blue')[0].ammo = 0.1; assert.equal(amber(picture(b, {}, { bv })), 1); b.squadsOf('blue')[0].filling = 3; assert.equal(amber(picture(b, {}, { bv })), 0, 'help has come');

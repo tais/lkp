@@ -8,8 +8,8 @@ import { leaderOf, forcesIn } from './hand.js';
 import { Reinforcements, holderOf, HELD } from './battlePanel.js';
 import { tip } from './tooltip.js';
 import { KEYS } from './keys.js';
-import { odds } from './odds.js';
-import { battleMood, battleState, troubleCount, num, mmss, plural, crewText, cap } from './format.js';
+import { odds, chosen } from './odds.js';
+import { battleMood, battleState, troubleCount, goalWords, num, mmss, plural, crewText, cap } from './format.js';
 
 const SPEEDS = [1, 2, 4], BREAKING = 35; // from this nerve on the whole force may give up, see battle.js
 const LOOK = { plan: 'hourglass', fight: null, led: null, won: 'ready', lost: 'destroyed' }, SIGN_OF = { fight: SIGNS.swords, led: SIGNS.him }, lookOf = k => SIGN_OF[k] || icon(LOOK[k]);
@@ -19,7 +19,7 @@ export class TopBar {
     this.actions = actions; this.state = null; this.places = new Map(); this.arrived = 0; this.troubles = new Map(); // territoryId -> trouble count when last looked at
 
     this.crumbWorld = tip(onPress(h('button.crumb', { text: 'World' }), () => actions.zoomOut()), { title: 'World map', key: KEYS.world, text: 'Zoom all the way out.' });
-    this.crumbTerritory = tip(onPress(h('button.crumb.is-town'), () => actions.focusTerritory(this.state.territory.id)), () => ({ title: this.state.territory ? this.state.territory.name : '', text: 'Zoom to this territory.' }));
+    this.crumbTerritory = tip(onPress(h('button.crumb.is-town'), () => actions.focusTerritory(this.state.territory.id)), () => ({ title: this.state.territory ? this.state.territory.name : '', text: this.state.world.mission ? 'See the whole field.' : 'Zoom to this territory.' }));
     this.crumbBattle = tip(onPress(h('button.crumb', { text: 'Battle' }), () => actions.focusBattle(this.state.territory.id)), { title: 'Battle', text: 'Zoom in and take command.' });
     this.sep1 = h('span.crumb-sep', { text: '/', 'aria-hidden': 'true' }); this.sep2 = h('span.crumb-sep', { text: '/', 'aria-hidden': 'true' });
 
@@ -108,14 +108,14 @@ export class TopBar {
     this.state = state; show(this.time, !state.ended); show(this.after, !!state.ended && looking);
     const inBattle = state.mode === 'battle' && !!state.battle, still = inBattle && state.battle.phase !== 'live'; // while the squads are being placed nothing runs, whatever the speed
     setClass(this.el, 'is-paused', state.paused && !state.ended); setClass(this.el, 'is-still', still); setClass(this.el, 'in-battle', inBattle); setHtml(this.pauseSign, icon(state.paused ? 'pause' : 'play')); show(this.pauseWord, state.paused); setAttr(this.pause, 'aria-label', state.paused ? 'Resume' : 'Pause'); setAttr(this.pause, 'aria-pressed', state.paused ? 'true' : 'false');
-    show(this.clock, !inBattle); show(this.money, !inBattle); for (const el of [this.battle.el, this.battle.tools, this.battle.left]) show(el, inBattle); if (inBattle) this.battle.fast(state);
+    show(this.clock, !inBattle); show(this.money, !inBattle && !state.world.mission); for (const el of [this.battle.el, this.battle.tools, this.battle.left]) show(el, inBattle); if (inBattle) this.battle.fast(state);
     this.speeds.forEach((b, i) => { const on = !state.paused && state.speed === SPEEDS[i]; setClass(b, 'is-on', on); setAttr(b, 'aria-pressed', state.speed === SPEEDS[i] ? 'true' : 'false'); });
     this.silent = state.muted || state.volume === 0; setHtml(this.mute, icon(this.silent ? 'muted' : 'sound')); setAttr(this.mute, 'aria-label', this.silent ? 'Sound on' : 'Sound off');
     const [day, hour = ''] = (state.clockText || '').split(/\s{2,}/); setText(this.clockDay, day); setText(this.clockHour, hour);
     // On the world map a selected territory shows here too, as the way in.
-    const t = state.territory, deep = t && t.name, fight = t && state.battles.some(b => b.spec.territoryId === t.id);
-    setClass(this.crumbWorld, 'is-here', state.mode === 'world');
-    show(this.crumbTerritory, !!deep); show(this.sep1, !!deep); if (deep) setText(this.crumbTerritory, t.name);
+    const t = state.territory, deep = t && t.name, single = !!state.world.mission, fight = !single && t && state.battles.some(b => b.spec.territoryId === t.id);
+    setClass(this.crumbWorld, 'is-here', state.mode === 'world'); show(this.crumbWorld, !single); // around a single mission there is no world
+    show(this.crumbTerritory, !!deep); show(this.sep1, !!deep && !single); if (deep) setText(this.crumbTerritory, t.name);
     setClass(this.crumbTerritory, 'is-here', state.mode === 'region' || inBattle);
     show(this.crumbBattle, !!(deep && fight && !inBattle)); show(this.sep2, !!(deep && fight && !inBattle)); // in the battle the name of the place says it
     setClass(this.crumbBattle, 'is-here', state.mode === 'battle');
@@ -125,7 +125,7 @@ export class TopBar {
     const threats = [...(state.threats || state.world.threats())].sort((a, b) => b.capital - a.capital || b.progress - a.progress); this.threatList.sync(threats, t => t.territoryId);
     const many = threats.length + state.battles.length + state.waiting.length; setClass(this.tabs, 'is-crowded', many > window.innerWidth / 300);
     const inBattle = state.mode === 'battle' && !!state.battle; if (inBattle) { this.battle.slow(state); this.troubles.set(state.battle.spec.territoryId, troubleCount(state.battle)); } // the battle you stand in has the whole bar, so its tab goes
-    this.tabList.sync(inBattle ? state.battles.filter(b => b !== state.battle) : state.battles, b => b.spec.id); this.doneList.sync(state.waiting, w => w.territoryId);
+    this.tabList.sync(state.world.mission ? [] : inBattle ? state.battles.filter(b => b !== state.battle) : state.battles, b => b.spec.id); this.doneList.sync(state.waiting, w => w.territoryId);
     const ids = [...threats.map(t => t.territoryId), ...state.battles.map(b => b.spec.territoryId), ...state.waiting.map(w => w.territoryId)]; for (const id of this.places.keys()) if (!ids.includes(id)) this.places.delete(id); for (const id of ids) if (!this.places.has(id)) this.places.set(id, ++this.arrived);
     for (const [list, of] of [[this.threatList, r => r.t.territoryId], [this.tabList, r => r.battle.spec.territoryId], [this.doneList, r => r.w.territoryId]]) for (const r of list.rows.values()) setStyle(r.el, 'order', String(this.places.get(of(r))));
     if (this.troubles.size > state.battles.length) {
@@ -139,7 +139,7 @@ export class BattleBar {
   constructor({ actions }) {
     this.state = null;
     this.flags = h('span.flags'); this.flagRows = new KeyedList(this.flags, () => this.makeFlag(), (row, o) => this.fillFlag(row, o));
-    this.goals = tip(h('button.goals', null, this.flags), () => ({ title: 'Objectives', text: this.sayGoals(), note: 'Click for the whole situation.' }));
+    this.goals = tip(h('button.goals', null, this.flags), () => ({ title: goalWords(this.state.battle).join(' '), text: this.sayGoals(), note: 'Click for the whole situation.' }));
     // Blue pushes from the left, red from the right. Theirs is a guess from what our men saw, never the truth.
     this.oddsWord = h('span.odds-word'); this.oddsFill = h('i'); this.odds = tip(h('button.odds', null, this.oddsWord, h('span.odds-bar', null, this.oddsFill)), () => this.sayOdds());
     this.leftText = h('span'); this.left = tip(h('span.time-left', { hidden: '' }, h('span.time-sign', { html: icon('hourglass') }), this.leftText), () => ({ title: 'Time left', text: 'When it runs out, the defender keeps the ground.' }));
@@ -165,11 +165,11 @@ export class BattleBar {
     };
   }
   sayGoals() { return this.state.battle.objectives.map(o => `${cap(o.name)}: ${HELD[holderOf(o)]}`).join('. ') + '.'; }
-  fast(state) { this.state = state; }
+  fast(state) { this.state = state; show(this.help, !state.world.mission); } // nobody else can come to a single mission
   slow(state) {
     this.state = state; const b = state.battle, own = b.sides.blue, live = b.phase === 'live', left = Math.max(0, (state.timeLimit || 900) - b.time);
     this.flagRows.sync(b.objectives, o => o.id); setAttr(this.goals, 'aria-label', `Objectives. ${this.sayGoals()}`);
-    const o = this.now = odds(b), breaking = live && own.forceMorale < BREAKING; setStyle(this.oddsFill, 'width', `${Math.round(o.share * 50) * 2}%`);
+    const o = this.now = odds(b, chosen(state.world.mission)), breaking = live && own.forceMorale < BREAKING; setStyle(this.oddsFill, 'width', `${Math.round(o.share * 50) * 2}%`);
     setText(this.oddsWord, breaking ? 'Our men waver' : o.text); setAttr(this.odds, 'data-tone', breaking ? 'bad' : o.key); setAttr(this.odds, 'aria-label', `Who is winning: ${o.text.toLowerCase()}${breaking ? ', our men waver' : ''}`);
     setText(this.leftText, mmss(left)); setClass(this.left, 'warn', live && left < 60); setClass(this.left, 'is-off', !live);
     this.coming = Reinforcements.coming(state); setText(this.count, this.coming.length || ''); show(this.count, this.coming.length > 0); setAttr(this.help, 'aria-label', this.coming.length ? `Reinforcements, ${this.coming.length} on the way` : 'Reinforcements');

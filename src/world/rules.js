@@ -24,6 +24,7 @@ export const short = name => name.replace(/^Task Force /, ''); // "Castle": what
 export const isTruck = sq => sq.type === 'truck';
 export const fields = sq => !UNIT_TYPES[sq.type].offMap;      // goes onto a battlefield
 export const fights = sq => fields(sq) && !isTruck(sq);       // and can take ground there: trucks come along, but nobody surrenders a town to them
+export const crewed = sq => sq.soldiers.filter(m => m.status === 'ok').length > 1; // it takes two fit men to work a gun
 export const tally = types => { const n = {}; for (const t of types) n[t] = (n[t] || 0) + 1; return n; };
 export const waiting = (world, g) => !!(g.move && g.move.wait && !g.move.progress && g.move.from === g.move.wait.at && world.time < g.move.wait.until);
 // Standing in a town, also when it only waits there for the others.

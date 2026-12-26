@@ -351,6 +351,16 @@ function crickets(sr, rng) {
   return out;
 }
 
+// The air raid siren: it winds up, holds and runs down again, two horns that are not quite in tune.
+function siren(sr) {
+  const out = new Float32Array(Math.ceil(3 * sr)); let p = 0, q = 0;
+  for (let i = 0; i < out.length; i++) {
+    const t = i / sr, up = 1 - Math.exp(-t * 2.4), hz = 210 + 330 * up * (t < 1.7 ? 1 : Math.exp(-(t - 1.7) * 1.1)); p += (TAU * hz) / sr; q += (TAU * hz * 1.19) / sr;
+    out[i] = (Math.sin(p) + 0.4 * Math.sin(2 * p) + 0.2 * Math.sin(3 * p) + 0.6 * Math.sin(q) + 0.2 * Math.sin(2 * q)) * Math.min(1, t * 5) * Math.min(1, (3 - t) / 1.1);
+  }
+  return finish(out, sr);
+}
+
 const MAKERS = {
   ...Object.fromEntries(Object.entries(GUNS).map(([k, o]) => [k, (sr, r) => gun(sr, r, { ...o, cut: o.cut * r.range(0.92, 1.08), hz: o.hz * r.range(0.95, 1.05) })])),
   ...Object.fromEntries(Object.entries(BLASTS).map(([k, o]) => [k, (sr, r) => blast(sr, r, { ...o, hz: o.hz * r.range(0.92, 1.08) })])),
@@ -389,7 +399,7 @@ const MAKERS = {
   go: sr => tones(sr, 0.24, [[0, 784, 0.8, 0.014], [0.06, 988, 0.8, 0.014], [0.12, 1318, 0.9, 0.028]]),
   alert: sr => tones(sr, 0.42, [[0, 660, 0.9, 0.05], [0, 1320, 0.25, 0.03], [0.17, 660, 0.9, 0.06], [0.17, 1320, 0.25, 0.03]]),
   landed: sr => tones(sr, 0.36, [[0, 659, 0.7, 0.035], [0, 1318, 0.18, 0.02], [0.1, 988, 0.8, 0.07], [0.1, 1976, 0.14, 0.03]]), // fresh troops are there, or something is finished
-  shelling: battery,
+  shelling: battery, siren,
   placeTaken: sr => tones(sr, 0.6, [[0, 587, 0.8, 0.09], [0, 1174, 0.22, 0.05], [0.16, 880, 0.9, 0.13], [0.16, 1760, 0.2, 0.06]]),
   placeLost: sr => tones(sr, 0.7, [[0, 528, 0.9, 0.09], [0, 1056, 0.3, 0.05], [0.18, 392, 1, 0.15], [0.18, 784, 0.35, 0.08]]),
   stingWon: (sr, r) => brass(sr, r, 1.5, [[0, 146.8, 1], [0, 220, 0.7], [0.3, 220, 0.8], [0.3, 293.7, 1], [0.3, 370, 0.6]]),

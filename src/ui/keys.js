@@ -8,5 +8,6 @@ export const KEYS = {
   clear: 'H', forces: 'B', /* on the map, in a battle it calls the air strike */ nextBattle: '`', slower: '-', faster: '=', enemies: 'E',
   situation: 'I', help: 'J', radio: 'K', // the dialogs of a battle
   radar: 'O',
+  drone: 'V', // on the map, and only in a campaign with an air war. In a battle it calls the recon drone
 };
 export const orderKey = type => (ORDERS[type] ? ORDERS[type].key : '');

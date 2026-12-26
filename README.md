@@ -23,6 +23,7 @@ show where somebody was last seen, and that report can be old, or wrong. After e
 - **Many kinds of units.** Rifle, assault, machine gun, missile, sniper, mortar, engineer and drone teams, tanks, infantry fighting vehicles, air defence tanks, howitzers, rocket batteries and attack helicopters.
 - **A lieutenant** who fights the battles you do not want to fight yourself, or leads one task force while you lead the other.
 - **A war around it.** Supply lines, ports and airfields, field works, joint attacks, shelling, training, and an enemy command that lives by the same rules.
+- **An air war, if you want one.** Drones that find columns and guns, cruise missiles that hit them, and Patriots that stop both. You switch it on for a new campaign.
 - **No dependencies.** Plain JavaScript, everything drawn and synthesised in code, no image or sound files in the game.
 
 ## Run it yourself
@@ -40,6 +41,12 @@ To play from another device on the same network, start it like this and open the
 ```bash
 npm run start:lan
 ```
+
+The first page has New campaign, Single mission and Help. A campaign is a war for the whole map and saves itself, so you can go on with it later. A single
+mission is one battle of about ten minutes, the quickest way to try the game.
+
+How to win a battle: when you attack, hold every flag at once for 25 seconds before the time is up. When you defend, keep one of them until then. A side that
+loses too many men gives up. The bar in which you place your squads says which of the two it is, with the number of flags and minutes.
 
 It is made for a computer with a mouse and a screen of 1280 by 720 or larger.
 
@@ -63,6 +70,9 @@ It is made for a computer with a mouse and a screen of 1280 by 720 or larger.
 | | Shell a town | Click an enemy town in reach of your guns, then Bombard. It takes two hours, one load from every battery, and whoever holds it is shaken for six |
 | | Supplies | They come by themselves, in small lorries over your own roads. Select a task force to see its supply line. Trucks in a task force make it last longer |
 | | A battle starts | Take command, Spectate, or Auto-resolve. The clock waits for your answer. Close the card to decide later, then your lieutenant starts after 45 seconds |
+| Air war | Long range drone | Only when you chose Air war at the start. `V`, then right click a town. It circles there and shows every column on the roads around it, and after two hours the guns and the runway of every town in its circle. Call home is on its card |
+| | Patriot | Stops missiles and shoots at drones by itself, 28 km around the town it stands in. Select its task force to see the ring |
+| | Cruise missile | Click an enemy town that was in the circle of your drone for two hours, then Guns or Runway in the row Missile. It flies for an hour, and the first one can go 20 hours after the start |
 | Battle | Select | Click, drag a box, `1` to `0`, double click for all of one kind. The tiles on the left are your squads, and the coloured head over them selects the whole task force |
 | | Groups | `Ctrl` and `1` to `9`, or the plus under the tiles, stores what you selected. The number brings it back, twice quickly goes there. With two task forces, `1` and `2` are those |
 | | What a tile says | Amber is pinned or short of ammunition, red is losing men or broken. The rest is in its tooltip |
@@ -88,12 +98,22 @@ choose the place and the direction to watch. Orders given while you place your s
 The number painted on a roof is how many floors the building has. Men upstairs see and shoot further, and a selected squad
 shows what it can see. When you hear shells coming in, teams nearby run for cover by themselves.
 
+A single mission is one battle without a campaign, with the same troops, orders and reports. You choose the place, attack or defend, the size, the troops,
+the enemy, and day or night, or press Random. Start alone gives a small, even battle. Nobody else can come to help. After the replay, Again gives the same
+choices in a new place. A mission you leave halfway waits on the first page, and it never touches your campaign.
+
 There are three map sizes, with 14, 20 and 26 towns. You choose one beside the level when you start a campaign. The battlefield
 has three sizes as well, for 10, 16 or 20 squads a side. It goes by the troops that meet.
 
+An air war is a choice as well, off unless you switch it on for a new campaign. Then both sides have drones, Patriots and cruise missiles on the
+world map. The battles stay as they are.
+
 The game saves by itself, also in the middle of a battle. `Esc` opens the menu, with the sound, the tips and every key.
+A new campaign takes the place of the saved one. The page for a new campaign brings back the last one you replaced, and the longest from before that.
+Play a campaign in one tab at a time. A tab that finds a newer save stops saving and says so.
 The clock in the top bar is amber while the game is paused, and the speed that runs is green.
-Cheats, in the top bar, are for trying things out.
+Cheats are for trying things out: points, support, seeing every enemy. They are off unless you switch them on when you start a campaign, and that holds
+for the whole of it. With cheats there is a button for them in the top bar.
 
 ## How the code is organised
 
@@ -101,7 +121,7 @@ Cheats, in the top bar, are for trying things out.
 |---|---|
 | `src/core`, `src/data` | Random numbers, geometry, and all unit, weapon and terrain values. Tune the game here. |
 | `src/tactical` | One battle: map generation, movement, combat, morale, reports, AI commander, replay |
-| `src/world` | The campaign: map, supply, task forces, transports, shelling, joint attacks, enemy strategy |
+| `src/world` | The campaign: map, supply, task forces, transports, shelling, joint attacks, the air war, enemy strategy |
 | `src/render`, `src/ui`, `src/audio` | Everything you see and hear. All drawn and synthesised, no image or sound files. |
 | `src/game.js` | Ties it together: camera, running battles, input, saving |
 
@@ -126,4 +146,4 @@ node tools/lab.mjs --seeds 20
 
 The lab plays many AI against AI battles and prints win rates, durations, casualties by weapon and how often
 reports were wrong. `--works 1` to `3` lets the defender dig in first, `--level` sets how well the enemy plays,
-`--columns 2` attacks from two sides, `--size large` plays the largest field with two batteries a side, and `--unit aa` measures what a unit is worth.
+`--columns 2` attacks from two sides, `--size large` plays the largest field with two batteries a side, and `--unit aa` measures what a unit is worth. `node tools/missions.mjs` does the same for single missions.

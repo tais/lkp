@@ -7,6 +7,7 @@ import { UNIT_TYPES } from '../data/units.js';
 import { makeRecruit, crewSize } from './roster.js';
 import { TICKS_PER_HOUR, atDepot, blendSupply, copy, depot, extendPlan, hours, list, no, ok, own, pointOnLine, pointOnRoad, poor, short, stands, tally } from './rules.js';
 import { polylineLength } from './worldgen.js';
+import { closed, droneGroup, droneRule, shut } from './air.js';
 
 export const FLIGHT = { air: 1, sea: 2, road: 0.5 };     // hours to an airfield, to a port, and to the capital, where they come from behind the lines
 export const TRUCK = 0.6;                                // trucks against marching
@@ -49,10 +50,10 @@ export function bestSites(world, side, units, to) {
 export function canRaise(world, siteId, units, groupId = null, side = 'blue') {
   const cost = (units || []).reduce((n, u) => n + (UNIT_TYPES[u] ? world.recruitCost(siteId, u, side) : 0), 0), how = world.landing(siteId), by = BY[how] || null, out = { cost, by, hours: by ? FLIGHT[by] : 0 }, bad = reason => ({ ok: false, reason, ...out });
   if (!Array.isArray(units) || !units.length) return bad('Pick the units first');
-  if (units.some(u => !Object.hasOwn(UNIT_TYPES, u) || !UNIT_TYPES[u].sides.includes(side))) return bad('That unit is not available');
-  const wrong = depot(world, side, siteId); if (wrong) return bad(wrong.reason);
+  if (units.some(u => !Object.hasOwn(UNIT_TYPES, u) || !UNIT_TYPES[u].sides.includes(side) || (UNIT_TYPES[u].airWar && !world.air))) return bad('That unit is not available');
+  const wrong = depot(world, side, siteId), rule = droneRule(world, side, units, groupId); if (wrong || rule) return bad(rule || wrong.reason); if (closed(world, siteId)) return bad(shut(world, siteId));
   if (!how) return bad('Nothing can land here. Use the capital, an airfield or a port');
-  const heavy = units.find(u => !world.canLand(siteId, u)); if (heavy) return bad(UNIT_TYPES[heavy].air ? 'Helicopters need an airfield or the capital' : 'Too heavy to fly in. Use a port or the capital');
+  const heavy = units.find(u => !world.canLand(siteId, u)); if (heavy) return bad(UNIT_TYPES[heavy].air ? `${world.air ? 'Drones and helicopters' : 'Helicopters'} need an airfield or the capital` : 'Too heavy to fly in. Use a port or the capital');
   let has = 0, g = null;
   if (groupId) {
     g = world.group(groupId); const coming = incoming(world, groupId); if (g ? g.side !== side : !coming.some(t => t.side === side)) return bad('That is not your task force');
@@ -104,7 +105,7 @@ export const transportCommands = {
   raise(world, side, { siteId, units, groupId = null, name, by }) {
     const can = canRaise(world, siteId, units, groupId, side); if (!can.ok) return no(can.reason);
     const g = groupId ? world.group(groupId) : null, first = groupId && !g ? incoming(world, groupId)[0].newGroup : null;
-    const fresh = g ? null : first ? copy(first) : { id: `g${world.nextId++}`, ...world.newName(side, name), plan: [] };
+    const fresh = g ? null : first ? copy(first) : units[0] === 'uav' ? { ...droneGroup(world, side), plan: [] } : { id: `g${world.nextId++}`, ...world.newName(side, name), plan: [] };
     world.sides[side].points -= can.cost;
     const t = send(world, side, { siteId, group: g, newGroup: fresh, units, by });
     if (g) extendPlan(g, comingTypes(world, g.id)); else for (const o of incoming(world, fresh.id)) o.newGroup.plan = comingTypes(world, fresh.id);
@@ -182,13 +183,13 @@ function turnBack(world, t) {
   const to = t.from; t.from = t.path[0]; t.path = [to]; t.progress = 1 - t.progress; tell(world, t, 'diverted', `${convoy(world, t)} turned back to ${world.territory(to).name}. The road is not safe.`, 'warn', to); aim(world, t);
 }
 function land(world, t) {
-  const site = world.territory(t.siteId), enemy = world.groupsAt(site.id, other(t.side)).length > 0, busy = site.owner !== t.side || site.battleId || enemy;
+  const site = world.territory(t.siteId), enemy = world.groupsAt(site.id, other(t.side)).length > 0, shutNow = closed(world, site.id) > 0, busy = site.owner !== t.side || site.battleId || enemy || shutNow;
   if (busy && !(t.by === 'road' && site.owner === t.side)) { // no planes or ships into a fight: somewhere else, or wait outside
     const g = t.groupId && world.group(t.groupId), units = t.squads.map(s => s.type), near = world.landingSites(t.side).filter(q => units.every(u => world.canLand(q.id, u)))
       .map(q => ({ q, h: g ? (truckRoute(world, t.side, q.id, whereabouts(g)) || { hours: 50 }).hours + flight(world, q.id) * 0.1 : Math.hypot(q.x - site.x, q.y - site.y) })).sort((a, b) => a.h - b.h)[0];
     if (!near) {
       if (site.owner !== t.side && !world.territories.some(q => q.owner === t.side)) return drop(world, t);
-      t.progress = 0.97; if (!t.waiting) { t.waiting = `Cannot land at ${site.name}`; tell(world, t, 'waiting', `${convoy(world, t)} cannot land at ${site.name}. They wait until the fighting is over.`, 'warn', site.id); } return place(world, t);
+      t.progress = 0.97; if (!t.waiting) { t.waiting = `Cannot land at ${site.name}`; tell(world, t, 'waiting', `${convoy(world, t)} cannot land at ${site.name}. They wait until the ${shutNow ? 'runway is open' : 'fighting is over'}.`, 'warn', site.id); } return place(world, t);
     }
     const how = BY[world.landing(near.q.id)]; t.siteId = near.q.id; t.by = how; t.flight = Math.max(DETOUR, 0.1); t.progress = 0; t.waiting = null; t.way = [[Math.round(t.x), Math.round(t.y)], [near.q.x, near.q.y]];
     tell(world, t, 'diverted', `${convoy(world, t)} cannot land at ${site.name} and will come in at ${near.q.name}.`, 'warn', near.q.id); aim(world, t); return;

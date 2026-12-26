@@ -56,7 +56,22 @@ export function countdownText({ countdown: c, need, ...held }) {
   };
 }
 // "Day 6, 9 of 20 towns, normal level, seed 8102."
-export const savedText = s => `Day ${s.day}, ${s.towns ? `${s.held} of ${s.towns} towns` : plural(s.held, 'town')}, ${levelName(s.level).toLowerCase()} level, seed ${s.seed}.${s.over ? ' The war is over.' : ''}`;
+export const savedText = s => `Day ${s.day}, ${s.towns ? `${s.held} of ${s.towns} towns` : plural(s.held, 'town')}, ${levelName(s.level).toLowerCase()} level${s.air ? ', air war' : ''}, seed ${s.seed}.${s.over ? ' The war is over.' : ''}`;
+// The same in one line of a button, without what nobody asks for there.
+export const savedLine = s => [`Day ${s.day}`, s.towns ? `${s.held} of ${s.towns} towns` : plural(s.held, 'town'), ...(s.over ? ['the war is over'] : [`${levelName(s.level).toLowerCase()} level`, s.air && 'air war', s.battles && s.battles.length && plural(s.battles.length, 'battle').replace(' ', '\u00a0')])].filter(Boolean).join(', ');
+
+// ---------- a single mission ----------
+// The words of every choice, see MISSION in world/mission.js.
+export const MISSION_WORDS = {
+  place: { village: 'Village', urban: 'Town', industrial: 'Industry', farmland: 'Farmland', airfield: 'Airfield' }, role: { attack: 'Attack', defend: 'Defend' }, size: { small: 'Small', normal: 'Medium', large: 'Large' },
+  troops: { mixed: 'Mixed', infantry: 'Infantry', armour: 'Armour' }, enemy: { weaker: 'Weaker', even: 'Even', stronger: 'Stronger' }, light: { day: 'Day', night: 'Night' },
+};
+export const missionWord = (what, key) => (MISSION_WORDS[what] || {})[key] || cap(String(key));
+const PLACES = { village: 'a village', urban: 'a town', industrial: 'an industrial area', farmland: 'farmland', airfield: 'an airfield' };
+// "Single mission: attack on Kelvik, a village, at night, a small battle against an even enemy".
+export const missionText = (m, name) => `Single mission: ${m.role === 'defend' ? 'defence of' : 'attack on'} ${name}, ${PLACES[m.place] || 'a town'}, ${m.light === 'night' ? 'at night' : 'by day'}, a ${missionWord('size', m.size).toLowerCase()} battle against ${m.enemy === 'even' ? 'an even' : `a ${m.enemy}`} enemy`;
+// One line about a mission that was left halfway: "Attack on Kelvik, small, at night, 6 min in". m: the choices, and { name, minutes, over } as far as they are known.
+export const missionLine = m => [`${m.role === 'defend' ? 'Defence of' : 'Attack on'} ${m.name || PLACES[m.place] || m.place}`, missionWord('size', m.size).toLowerCase(), m.light === 'night' && 'at night', m.over ? 'the report waits' : m.minutes > 0 && `${m.minutes}\u00a0min\u00a0in`].filter(Boolean).join(', ');
 
 // ---------- squads in battle ----------
 const TROUBLE = { pinned: 'warn', shaken: 'warn', refusing: 'bad', broken: 'bad', out: 'bad', destroyed: 'bad' };
@@ -120,6 +135,12 @@ export function battleMood(battle) {
 export function battleState(battle, { auto = false } = {}) {
   if (battle.phase === 'over') return battle.result && battle.result.winner === 'blue' ? 'won' : 'lost';
   return auto ? 'led' : battle.phase === 'deploy' ? 'plan' : battle.sides.blue.delegated ? 'led' : 'fight';
+}
+// How to win this battle, in two short lines: "Take all three flags" "in 15 minutes". The attacker needs all of them at once, the defender wins when the time is up.
+const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five', 'six'];
+export function goalWords(battle) {
+  const n = battle.objectives.length, attack = !!battle.spec && battle.spec.attacker === 'blue', minutes = plural(Math.round((battle.timeLimit || 900) / 60), 'minute'), many = NUMBERS[n] || n;
+  return attack ? [n > 2 ? `Take all ${many} flags` : n > 1 ? 'Take both flags' : 'Take the flag', `in ${minutes}`] : [n > 1 ? `Hold one of the ${many} flags` : 'Hold the flag', `for ${minutes}`];
 }
 // Things that should make a player look at a battle again. Compared with the previous count.
 export function troubleCount(battle) {

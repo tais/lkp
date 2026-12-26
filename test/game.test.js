@@ -118,6 +118,7 @@ test('help on the road shows with its time and edge, and newcomers get a ring', 
   const q = blue(f)[0].roster, twin = JSON.parse(JSON.stringify(q)); twin.id = 'late1'; f.battle.reinforce('blue', [twin], c.edge); const n = f.fresh.size; assert.ok(until(() => f.fresh.size > n, 300) >= 0, 'nobody came in'); frames(2);
 });
 test('cheats do what they say and stop when switched off', () => {
+  game.cheats.off = false; // a campaign that was started with them
   const w = game.world, a = game.actionsRef, f = game.fight, had = w.sides.blue.points; a.cheat('give'); assert.equal(w.sides.blue.points, had + 1000);
   a.cheat('points', true); a.cheat('support', true); a.cheat('calm', true); a.cheat('reveal', true); const seen = f.battle.visible.blue; frames(2); assert.ok(w.sides.blue.points > 9000); assert.equal(f.battle.sides.blue.endless, true); assert.equal(w.ai.red.asleep, true); assert.ok(f.battle.visible.blue !== null && f.battle.visible.blue.size <= f.battle.soldiers.length); assert.ok(w.enemyReports.every(r => !String(r.id).startsWith('xg')), 'belief itself is untouched'); void seen;
   for (const k of ['points', 'support', 'calm', 'reveal']) a.cheat(k, false); frames(2); assert.ok(w.sides.blue.points <= 1500); assert.equal(f.battle.sides.blue.endless, false); assert.equal(w.ai.red.asleep, false);

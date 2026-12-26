@@ -1,6 +1,6 @@
 // The interface: builds every panel once, then only writes what changed.
 // update() runs each frame. Anything that must react at once goes through fast(); lists refresh about 6 times a second.
-import { h, setText, setClass, setAttr, setStyle, show, onPress, remember, recall } from './dom.js';
+import { h, setText, setClass, setAttr, setStyle, show, isShown, onPress, remember, recall } from './dom.js';
 import { Tooltip, reasonFor } from './tooltip.js';
 import { TopBar } from './topbar.js';
 import { RadioLog, RadioLines } from './radio.js';
@@ -10,13 +10,14 @@ import { OrderBar, Situation, Reinforcements, Strip, supportWhy } from './battle
 import { Overview, TerritoryCard, GroupList, GroupCard } from './worldPanel.js';
 import { ForcesScreen } from './forces.js';
 import { Debrief } from './debrief.js';
-import { TitleScreen, EndScreen, randomSeed } from './screens.js';
+import { TitleScreen, EndScreen } from './screens.js';
 import { Coach } from './coach.js';
 import { Tidy } from './tidy.js';
 import { Callout } from './callout.js';
 import { CheatPanel } from './cheats.js';
 import { Menu } from './menu.js';
 import { Radar } from './radar.js';
+import { guardTwice } from './twice.js';
 import { KEYS, SUPPORT_KEYS } from './keys.js';
 import { idOf, countdownText } from './format.js';
 import { isTyping, isControl, keyCode } from './input.js';
@@ -32,7 +33,7 @@ export class UI {
   constructor(root, actions) {
     this.root = root; this.actions = actions; this.state = null; this.since = 1; this.last = 0; this.stamp = ''; this.toasts = []; this.covers = []; this.tuck = {}; this.seen = {}; this.tipsAt = {};
     const ctx = {
-      actions, state: () => this.state, newCampaign: () => this.showTitle({ canContinue: false, seed: randomSeed(), level: this.state && this.state.world ? this.state.world.level : 'normal', size: this.state && this.state.world ? this.state.world.size : 'normal' }),
+      actions, state: () => this.state, newCampaign: () => { if (actions.newCampaign) actions.newCampaign(); else this.showTitle({ page: 'campaign' }); },
       // Opens the Forces screen: for this place, for this task force, or for a new one. Without any of them the screen picks what makes sense.
       raise: (siteId = null, { groupId = null, fresh = false } = {}) => actions.forces(true, { siteId, groupId, fresh }),
       say: text => this.toast(text, 'info'),
@@ -50,7 +51,10 @@ export class UI {
     this.rail = new Rail(ctx); this.orders = new OrderBar(ctx); this.situation = new Situation(ctx); this.help = new Reinforcements(ctx); this.strip = new Strip(ctx); this.lines = new RadioLines(this.radioLog);
     this.overview = new Overview(ctx); this.territory = new TerritoryCard(ctx); this.groups = new GroupList(ctx); this.group = new GroupCard(ctx);
     this.forces = new ForcesScreen(ctx); this.debrief = new Debrief(ctx); this.coach = new Coach(ctx);
-    this.title = new TitleScreen(ctx, edge, (seed, level, size) => { this.reset(); actions.newGame(seed, level, size); this.title.close(); }, () => { this.reset(); this.awaitStart = true; actions.continueGame(); });
+    this.title = new TitleScreen(ctx, edge, {
+      start: (...choices) => { this.reset(); actions.newGame(...choices); this.title.close(); }, resume: () => { this.reset(); this.awaitStart = true; actions.continueGame(); },
+      mission: options => { this.reset(); this.awaitStart = true; actions.newMission(options); }, resumeMission: () => { this.reset(); this.awaitStart = true; actions.continueMission(); },
+    });
     this.end = new EndScreen(() => { this.end.close(); ctx.newCampaign(); });
     this.warTitle = h('strong'); this.warText = h('span'); this.warClock = h('div.war-clock', { hidden: '', role: 'status' }, this.warTitle, this.warText);
     this.toastBox = h('div.toasts', { role: 'status', 'aria-live': 'polite' });
@@ -70,7 +74,7 @@ export class UI {
     root.append(this.hud, this.forces.el, this.debrief.el, this.toastBox, this.menu.el, this.title.el, this.end.el, this.restore);
     setClass(root, 'wide-labels', !narrowFont());
     this.tooltip = new Tooltip(root);
-    window.addEventListener('keydown', e => this.key(e));
+    window.addEventListener('keydown', e => this.key(e)); this.drawn = guardTwice(window, () => this.page());
     // Between press and release nothing in a panel may move, or a new line in a list pushes the button away from under the finger.
     this.pressedAt = -9; root.addEventListener('pointerdown', () => { this.pressedAt = this.last; }); for (const t of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(t, () => { this.pressedAt = -9; });
     // A button that cannot be pressed says why, instead of doing nothing.
@@ -80,15 +84,18 @@ export class UI {
   }
   // One dialog at a time. It is filled before it shows, or it would open with the figures of the last time.
   openDialog(name, on = this.dialogs.open !== name) {
-    const s = this.state; if (!s || s.mode !== 'battle' || !s.battle) return; if (this.cheats.open) this.cheats.toggle(false);
+    const s = this.state; if (!s || s.mode !== 'battle' || !s.battle) return; if (name === 'help' && s.world.mission) { this.toast('This is a single mission. Nobody else can come.', 'info'); return; } if (this.cheats.open) this.cheats.toggle(false);
     if (on) { if (name === 'situation') { this.situation.ask(false); this.situation.slow(s); } if (name === 'help') this.help.slow(s); } this.dialogs.toggle(name, on); if (on && name === 'radio') this.radioLog.toEnd(); this.cover();
   }
+  // A word for what fills the screen. Nothing of it when the map or a battle is there.
+  page() { return [this.title.at, ...[this.debrief, this.menu, this.forces, this.end].map(p => +p.isOpen), +isShown(this.restore)].join(); }
   reset() { this.dialogs.close(); this.lines.clear(); this.radioLog.clear(); this.top.troubles.clear(); this.end.close(); }
 
   // Hotkeys that live only in the interface. Orders, go-codes and speed are handled by the game loop.
   key(e) {
+    if (this.title.isOpen) { if (!e.ctrlKey && !e.metaKey && !e.altKey && this.title.key(keyCode(e), e.target, e.repeat)) { e.preventDefault(); if (e.stopImmediatePropagation) e.stopImmediatePropagation(); } return; }
     const s = this.state; if (s && s.forces && e.code === 'Escape' && isTyping(e.target)) { e.target.blur(); return; } // out of the text field first, then out of the screen
-    if (!s || e.repeat || e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target) || this.title.isOpen || this.end.isOpen || this.menu.isOpen) return;
+    if (!s || e.repeat || e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target) || this.end.isOpen || this.menu.isOpen) return;
     const code = keyCode(e);
     if (this.debrief.isOpen) {
       if (code === 'Space' && isControl(e.target) && e.target.type !== 'range') return;
@@ -107,15 +114,16 @@ export class UI {
     if (code === 'KeyN') { this.toggleSound(); return; }
     if (code === 'KeyH') { this.tidy.toggle(); return; }
     const kind = SUPPORT_BY_CODE[code];
-    if (kind && s.mode === 'battle' && s.battle) { const why = supportWhy(s.battle, kind); if (why) this.toast(`${why}.`, 'info'); else this.actions.support(kind, !!e.shiftKey); } // with Shift every battery that is ready
+    if (kind && s.mode === 'battle' && s.battle) { const why = supportWhy(s.battle, kind, s.world); if (why) this.toast(`${why}.`, 'info'); else this.actions.support(kind, !!e.shiftKey); } // with Shift every battery that is ready
   }
 
   update(state) {
     const now = performance.now() / 1000, dt = Math.min(0.5, Math.max(0, now - (this.last || now))); this.last = now;
-    this.state = state = { battles: [], waiting: [], ...state };
+    this.state = state = { battles: [], waiting: [], ...state }; this.drawn(performance.now());
     if (this.awaitStart) { if (state.started !== false) this.title.close(); this.awaitStart = false; }
     if (typeof state.edgePan === 'boolean') this.edge.on = state.edgePan;
-    this.stepToasts(dt); this.title.fast(state); if (state.restoring !== undefined) this.showRestoring(state.restoring);
+    this.stepToasts(dt); this.title.fast(state); if (this.title.isOpen && typeof state.tips === 'boolean') this.coach.switch(state.tips); // the help of the main menu has that switch too, and asking for tips brings them all back
+    if (state.restoring !== undefined) this.showRestoring(state.restoring);
     const playing = !this.title.isOpen && !!state.world, replay = this.debrief.isOpen; show(this.hud, playing && !replay);
     this.debrief.fast(state, dt);
     this.menu.fast(state, playing && !replay && !this.end.isOpen); this.forces.fast(playing && !replay && !this.end.isOpen ? state : { ...state, forces: null }); setAttr(this.hud, 'inert', this.menu.isOpen || this.forces.isOpen ? '' : null);
@@ -125,8 +133,8 @@ export class UI {
     this.radar.fast(battle ? state : null, dt);
     show(this.rail.el, !!battle); show(this.foot, !!battle); show(this.lines.el, !!battle); if (!battle && this.dialogs.open) this.dialogs.close(); show(this.radioLog.el, !battle || this.dialogs.open === 'radio'); setClass(this.radioLog.el, 'dialog', !!battle); setAttr(this.radioLog.el, 'role', battle ? 'dialog' : null);
     if (battle) { this.rail.fast(state); this.orders.fast(state); this.strip.fast(state); this.situation.fast(state); }
-    // A new selection, mode or battle must not wait for the next slow refresh.
-    const v = state.view, stamp = `${state.mode}|${v.teams ? JSON.stringify(v.teams) : ''}|${battle ? `${battle.spec.id}${battle.phase}${battle.sides.blue.delegated}${battle.sides.blue.led || ''}` : ''}|${[...v.selected].join()}|${idOf(v.selectedGroup)}|${v.selectedGroups ? [...v.selectedGroups].join() : ''}|${idOf(v.selectedTerritory)}|${v.hoverContact}|${idOf(state.territory)}|${state.forces ? state.forces.n : ''}`;
+    // A new selection, mode, battle or world must not wait for the next slow refresh.
+    const v = state.view, stamp = `${state.mode}|${v.teams ? JSON.stringify(v.teams) : ''}|${battle ? `${battle.spec.id}${battle.phase}${battle.sides.blue.delegated}${battle.sides.blue.led || ''}` : ''}|${[...v.selected].join()}|${idOf(v.selectedGroup)}|${v.selectedGroups ? [...v.selectedGroups].join() : ''}|${idOf(v.selectedTerritory)}|${v.hoverContact}|${idOf(state.territory)}|${state.forces ? state.forces.n : ''}|${state.world.seed}|${!!(state.cheats || {}).off}`;
     this.since += dt; if ((this.since < SLOW && stamp === this.stamp) || now - this.pressedAt < STEADY) return;
     this.slow(state, battle, this.since); this.stamp = stamp; this.since = 0;
   }
@@ -139,6 +147,7 @@ export class UI {
       this.rail.slow(state); this.orders.slow(state); this.strip.slow(state); if (this.dialogs.open === 'situation') this.situation.slow(state); if (this.dialogs.open === 'help') this.help.slow(state);
     } else {
       this.territory.slow(state); this.group.slow(state);
+      if (state.world.mission) show(this.territory.el, false); // a mission that resolves itself is only looked at
       const t = !!this.territory.territory(), g = !!this.group.group();
       show(this.overview.el, !t && state.mode === 'world'); if (!t) this.overview.slow(state);
       show(this.groups.el, !g && state.mode === 'world'); if (!g) this.groups.slow(state);

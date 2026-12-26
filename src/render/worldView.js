@@ -964,10 +964,10 @@ export class WorldView {
     return best;
   }
   // The town an order means, or null. The sign of a town counts before any counter or report that lies over it, and somebody on the road stands for the
-  // town he is going to, never for the one he came from. p: what pick() gives there, when that is known already.
+  // town he is going to, never for the one he came from, a drone in the air for the town under it. p: what pick() gives there, when that is known already.
   goalAt(sx, sy, camera, world = this.world, p = this.pick(sx, sy, camera, world)) {
     const t = this.townAt(sx, sy, camera, world); if (t || !p) return t ? t.id : null;
-    if (p.kind === 'group') { const g = list(world.groups).find(q => q.id === p.id); return goal(g) || g.territoryId; }
+    if (p.over) return p.over; if (p.kind === 'group') { const g = list(world.groups).find(q => q.id === p.id); return goal(g) || g.territoryId; }
     const r = p.reportId && list(world.enemyReports).find(q => q.id === p.reportId); if (!r) return p.id;
     return r.to || list(world.territories).reduce((a, b) => (dist(b.x, b.y, r.x, r.y) < dist(a.x, a.y, r.x, r.y) ? b : a)).id;
   }
@@ -975,7 +975,7 @@ export class WorldView {
   groupsIn(x0, y0, x1, y1, camera, world = this.world) { return this.forces.groupsIn(x0, y0, x1, y1, camera, world); }
   pick(sx, sy, camera, world = this.world) {
     const unit = this.forces.pick(sx, sy, camera, world); if (unit) return unit;
-    const best = this.townAt(sx, sy, camera, world); if (best) return { kind: 'territory', id: best.id };
+    const best = this.townAt(sx, sy, camera, world); if (best) return { kind: 'territory', id: best.id }; const up = this.forces.droneAt(sx, sy); if (up) return { kind: 'group', id: up.id, over: up.to };
     const { x, y } = camera.toWorld(sx, sy);
     for (const q of this.shapes)
       for (const r of q.rings)

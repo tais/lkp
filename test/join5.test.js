@@ -16,7 +16,7 @@ test('help says what a task force stops doing for this battle when it marches', 
 });
 test('the refill cheat fills shells and trucks as well', () => {
   const w = game.world, g = w.groups.find(q => q.side === 'blue' && !q.inBattle), gun = makeSquad(w.rng, 'blue', 'battery'), truck = makeSquad(w.rng, 'blue', 'truck'); g.squads.push(gun, truck); gun.shells = 0; truck.stores = 0.1; g.supply = 0.2;
-  game.cheat('heal'); assert.equal(g.supply, 1); assert.equal(gun.shells, 3); assert.equal(truck.stores, 1);
+  game.cheats.off = false; game.cheat('heal'); assert.equal(g.supply, 1); assert.equal(gun.shells, 3); assert.equal(truck.stores, 1);
 });
 test('the replay knows the whole of a large field, and all of a long battle', async () => {
   const { Recorder, sampleReplay } = await import('../src/tactical/replay.js'), { FIELDS } = await import('../src/core/constants.js'), { w, h, minutes } = FIELDS.large;

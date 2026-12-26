@@ -1,6 +1,6 @@
 // The conductor: owns the world, every running battle, the camera and the frame loop.
 // It only reads simulation state and changes it through battle.command() and world.command().
-import { TICK, M_PER_WU, MAP_W, MAP_H, WORLD_HOURS_PER_SEC, BATTLE_TIME_LIMIT, MAX_FIELDED, SELECTED } from './core/constants.js';
+import { TICK, FIELDS, M_PER_WU, MAP_W, MAP_H, WORLD_HOURS_PER_SEC, BATTLE_TIME_LIMIT, MAX_FIELDED, SELECTED } from './core/constants.js';
 import { clamp, dist } from './core/math.js';
 import { ORDERS, SUPPORT, UNIT_TYPES, WORKS } from './data/units.js';
 import { createWorld, START_HOUR } from './world/world.js';
@@ -14,7 +14,11 @@ import { BattleView } from './render/battleView.js';
 import { Effects } from './render/effects.js';
 import { drawColumns, drawNewcomers, drawGuns, isNew } from './render/arrivals.js';
 import { drawNotes, NOTE_LIFE } from './render/notes.js';
+import { battleHour } from './render/terrain.js';
+import { droneShot, skyCues, undecided } from './render/skyLayer.js';
 import { goal, timing } from './world/together.js';
+import { createMission, missionOptions } from './world/mission.js';
+import { isDrone, skies } from './world/air.js';
 import { UI } from './ui/ui.js';
 import { supportWhy, batteryOf } from './ui/battlePanel.js';
 import { listText, plural, shortHours, battleState, risenText } from './ui/format.js';
@@ -23,13 +27,14 @@ import { Input, isControl } from './ui/input.js';
 import { KEYS, SUPPORT_KEYS } from './ui/keys.js';
 import { radarSight, radarHands } from './ui/radar.js';
 import { GameAudio } from './audio/audio.js';
-import { Shelf, SAVE_KEY, PREVIOUS_KEY, pack, packFight, packBattle, flagsOf, summary, openSave, rebuild } from './save.js';
+import { Shelf, SAVE_KEY, PREVIOUS_KEY, OLDER_KEY, MISSION_KEY, pack, packFight, packBattle, flagsOf, summary, missionSummary, openSave, rebuild } from './save.js';
 
 // Whatever waits for the player waits in his own seconds, not in those of the game: at 4x he does not read faster.
 const AUTO_BEGIN = 45;       // before a battle nobody attends starts under the lieutenant
 const LIEUTENANT_AFTER = 20; // away, before the lieutenant takes over a battle you left
 const HANDS_OFF = 0.4;       // after a click on Begin the order keys appear under the mouse, and a second click there was not meant for them
 const SAVE_EVERY = 10;
+const OTHER_TAB = 'You played on in another tab, and this one no longer saves. Go on from the title.', FROM_THERE = 'You played on in another tab. Continue opens what you saved there.', TELL_AGAIN = 60; // seconds
 const RESTORE_MS = 50;       // work per frame while battles are being picked up
 const SOFT_EDGE = 18;        // world units at the rim of the countryside where the paper map shines through
 const KEEP_UNREAD = 3;       // debriefs of battles you did not see
@@ -39,6 +44,8 @@ const MAX_CATCHUP = 0.12;    // longest frame we simulate, so a hiccup never bec
 // How far a stretch lo..hi must slide to lie between a and b. What does not fit is centred.
 const inView = (lo, hi, a, b) => (hi - lo > b - a ? (a + b - lo - hi) / 2 : lo < a ? a - lo : hi > b ? b - hi : 0);
 const AUTO_MS = 11, AUTO_MAP_MS = 16; // how much of a frame the battles that resolve themselves may use together, inside another battle and on the world map
+const FOUGHT_OUT = 'Your lieutenant is fighting this one out. It takes a few seconds.';
+const NO_WORLD = 'This is a single mission. There is no world map to go to.', NO_HELP = 'This is a single mission. Nobody else can come.';
 const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const SLIDE_STEP = 20;       // pixels, when looking for the best place for the map between the panels
 const AIM_FROM = 16;         // pixels of dragging before Defend and Ambush take a direction from it
@@ -86,7 +93,7 @@ export class Game {
     this.speed = 1; this.paused = false; this.started = false; this.ended = false; this.menuOpen = false;
     this.shelf = new Shelf(); this.settings = this.shelf.settings();
     this.goArmed = false;     // new orders wait for the go-code
-    this.cheats = {}; this.notes = []; this.salvos = []; this.waitForMe = true; this.heldBy = null; // the clock waits when a battle needs a decision
+    this.cheats = {}; this.notes = []; this.salvos = []; this.airNews = []; this.waitForMe = true; this.heldBy = null; // the clock waits when a battle needs a decision
     this.armedSupport = null;
     this.forces = null; this.asked = 0; // the Forces screen: null, or what it was opened for, see openForces()
     this.box = null;          // the box around several task forces, on the screen
@@ -104,7 +111,7 @@ export class Game {
     const unlock = () => this.audio.unlock();
     addEventListener('pointerdown', unlock, { once: true }); addEventListener('keydown', unlock, { once: true });
     // The last moment before the page goes away.
-    addEventListener('pagehide', () => this.save()); document.addEventListener('visibilitychange', () => { if (document.hidden) this.save(); });
+    addEventListener('pagehide', () => this.save()); document.addEventListener('visibilitychange', () => this.save()); // and on the way back, to hear at once that another tab went on with it
     this.adopt(createWorld(this.randomSeed(), { size: 'small' })); this.showTitle(); // only there until the first campaign, so the quickest will do
     requestAnimationFrame(t => this.frame(t));
   }
@@ -136,8 +143,8 @@ export class Game {
   adopt(world, map = new WorldView(world), fights = [], unread = [], cheats = {}) {
     for (const f of [...this.fights.values(), ...this.debriefs.map(d => d.fight), this.replay && this.replay.fight]) if (f && f.view) f.view.dispose();
     this.fights = new Map(fights.map(f => [f.territory.id, f])); this.debriefs = unread; this.replay = this.returnTo = null;
-    this.ended = this.warOver = this.closed = false; this.world = world; this.worldView = map; this.camera.setLand(world);
-    this.slide = null; this.notes = []; this.salvos = []; this.heldBy = this.carried = this.dragged = null; this.cheats = { ...cheats, calm: !!(world.ai && world.ai.red && world.ai.red.asleep) };
+    this.ended = this.warOver = this.closed = false; this.toldOther = -Infinity; this.world = world; this.worldView = map; this.camera.setLand(world); this.camera.hold(this.missionGround());
+    this.slide = null; this.notes = []; this.salvos = []; this.airNews = []; this.heldBy = this.carried = this.dragged = null; this.cheats = { ...cheats, calm: !!(world.ai && world.ai.red && world.ai.red.asleep) };
     this.lastFight = this.fight = null; this.dropPlans(); this.view.selectedGroup = null; this.view.selectedGroups.clear(); this.view.selectedTerritory = null; this.view.hover = null; this.cards = 'null|null'; this.forces = this.box = null;
     this.goHome(0);
   }
@@ -146,36 +153,39 @@ export class Game {
     const { title } = this.ui, focus = document.activeElement; if (title && title.isOpen) title.close();
     if (focus && focus.blur) focus.blur(); // or Space would press a button that is no longer there
   }
-  // What the title offers: the campaign on the shelf, and the one it replaced.
-  showTitle() {
+  // What the title offers: the campaign on the shelf, and the two it replaced, and a mission that was left halfway. page: 'mission' opens it at the choices for one.
+  showTitle(page = null) {
     const { shelf } = this; this.started = this.paused = this.menuOpen = false; this.forces = null;
-    this.ui.showTitle({ canContinue: !!shelf.get(SAVE_KEY), saved: summary(shelf.get(SAVE_KEY)), previous: summary(shelf.get(PREVIOUS_KEY)), seed: this.randomSeed(), level: this.settings.level, size: this.settings.size });
+    this.ui.showTitle({ canContinue: !!shelf.get(SAVE_KEY), saved: summary(shelf.get(SAVE_KEY)), previous: summary(shelf.get(PREVIOUS_KEY)), older: summary(shelf.get(OLDER_KEY)), seed: this.randomSeed(), level: this.settings.level, size: this.settings.size, air: !!this.settings.air,
+      mission: missionSummary(shelf.get(MISSION_KEY)), choices: missionOptions(this.settings.mission), cheats: !!this.settings.cheats, ...(page ? { page } : {}) });
   }
   set(key, value) { this.settings[key] = value; this.shelf.keepSettings(this.settings); }
 
   // ---------- saving ----------
-  // Only between frames or at the very end of one: then no event is still on its way from the world to a battle.
+  // Only between frames or at the very end of one: then no event is still on its way from the world to a battle. False when another tab has written since.
   save() {
-    if (!this.started || this.closed) return;
+    if (!this.started || this.closed) return true; const key = this.mission ? MISSION_KEY : SAVE_KEY;
+    if (this.shelf.newer(key)) { if (this.view.time - this.toldOther >= TELL_AGAIN) { this.toldOther = this.view.time; this.ui.toast(OTHER_TAB, 'warn'); } return false; }
     const unread = [this.replay && this.replay.unread, ...this.debriefs].filter(Boolean)
       .map(d => ({ ...(d.saved ||= { ...packBattle(d.fight.battle), name: d.name, winner: d.winner, change: d.change, loud: d.loud }), card: d.card }));
     const text = JSON.stringify(pack({ world: this.world, fights: [...this.fights.values()].map(packFight), unread, at: this.fight && !this.replay ? this.fight.territory.id : null, cheats: this.cheats }));
     const pace = ([...this.fights.values()].find(f => f.pace && this.asking(f)) || {}).pace || this.speed; if (!this.replay && pace !== this.settings.pace) this.set('pace', pace); // the speed he chose is his, like the volume, and still there when he comes back
-    if (this.shelf.set(SAVE_KEY, text) || this.toldNoSaves) return;
-    this.toldNoSaves = true; this.ui.toast('This browser does not keep saves. Your campaign is lost when you close the page.', 'bad');
+    if (this.shelf.set(key, text) || this.toldNoSaves) return true;
+    this.toldNoSaves = true; this.ui.toast(`This browser does not keep saves. Your ${this.mission ? 'mission' : 'campaign'} is lost when you close the page.`, 'bad'); return true;
   }
   // Everything is read and rebuilt first. Only when all of it stands does the new world take the place of the old one.
-  continueGame() {
-    let kept, map; const giveUp = err => {
-      console.error(err); this.shelf.setAside(); this.showTitle();
-      this.ui.toast('That save could not be opened. It has been set aside.', 'bad');
+  // key: the campaign, or the mission that was left halfway.
+  continueGame(key = SAVE_KEY) {
+    let kept, map; const single = key === MISSION_KEY, giveUp = err => {
+      console.error(err); if (single) this.shelf.drop(key); else this.shelf.setAside(); this.showTitle();
+      this.ui.toast(single ? 'That mission could not be opened. Start a new one.' : 'That save could not be opened. It has been set aside.', 'bad');
     };
-    try { kept = openSave(this.shelf.get(SAVE_KEY)); map = new WorldView(kept.world); } catch (err) { giveUp(err); return; }
+    try { kept = openSave(this.shelf.open(key)); map = new WorldView(kept.world); } catch (err) { giveUp(err); return; }
     this.restore(kept.world.territories.find(t => t.battleId)?.name || '', this.bringBack(kept), ({ fights, again }) => {
       this.adopt(kept.world, map, fights, (kept.sameRules ? kept.unread : []).map(rec => ({ saved: rec, territory: kept.world.territory(rec.territoryId), name: rec.name, winner: rec.winner, change: rec.change, loud: rec.loud, card: rec.card || null })), kept.cheats);
-      this.begin(); this.speed = this.settings.pace || 1; this.paused = fights.some(f => !this.asking(f)) || kept.world.time <= START_HOUR; // a war whose clock you never started still waits for you, and a battle you have not answered brings its card, which holds the clock itself
+      this.begin(); this.speed = this.settings.pace || 1; this.paused = single ? fights.some(f => f.battle.phase === 'live') : fights.some(f => !this.asking(f)) || kept.world.time <= START_HOUR; // a war whose clock you never started still waits for you, and a battle you have not answered brings its card, which holds the clock itself
       // Back to where the player was, or else to the battle he commanded.
-      const back = this.fights.get(kept.at) || fights.find(f => f.commanded); if (back) this.frameBattle(back.territory, 0);
+      const back = this.fights.get(kept.at) || fights.find(f => f.commanded || single); if (back) this.frameBattle(back.territory, 0);
       // What was fought by other rules cannot be played again, neither to go on with nor to look back at.
       const gone = !kept.sameRules && kept.unread.length, news = [again.length && `${again.join(' and ')} ${again.length > 1 ? 'start' : 'starts'} again from deployment.`, gone && `${gone > 1 ? 'The debriefs' : 'The debrief'} of ${listText(kept.unread.map(rec => rec.name || rec.spec.name))} can no longer be played.`].filter(Boolean).join(' ');
       if (news) this.ui.toast(`The game has changed since you saved. ${news}`, 'warn');
@@ -216,6 +226,22 @@ export class Game {
     if (s.done) { this.restoring = null; r.then(s.value); }
   }
 
+  // ---------- a single mission ----------
+  // One battle, and no world around it: { place, role, size, troops, enemy, light, seed, at }, or null in a campaign. See world/mission.js.
+  get mission() { return (this.world && this.world.mission) || null; }
+  missionGround() { const m = this.mission, t = m && this.territory(m.at), field = m && FIELDS[m.size]; return t ? { x: t.x, y: t.y, w: field.w / M_PER_WU, h: field.h / M_PER_WU } : null; }
+  // Straight to the ground where the squads are placed. You lead them, unless you leave it to the lieutenant there.
+  startMission(options = {}) {
+    if (this.restoring) return; this.save(); const choice = missionOptions(options), world = createMission({ ...choice, seed: Number(options.seed) || this.randomSeed() }), f = this.newFight(world.battleSpec(world.mission.at), world, {});
+    this.ui.reset?.(); this.set('mission', choice); this.shelf.open(MISSION_KEY); f.battle.command('blue', { type: 'delegate', on: false }); f.commanded = f.asked = true;
+    this.adopt(world, new WorldView(world), [f]); this.begin(); this.frameBattle(f.territory, 0);
+  }
+  // The debrief has been read: once more with the same choices, back to the choices, or to the title. The mission is over, so its save goes.
+  leaveMission(how = 'title') {
+    const choice = this.mission; this.closed = true; this.shelf.finish(MISSION_KEY); if (this.replay) { this.replay.fight.view.dispose(); this.replay = null; } this.debriefs = []; this.returnTo = null; this.busyAt = this.view.time; this.dropPlans();
+    if (how === 'again') this.startMission({ ...choice, seed: null }); else this.showTitle(how === 'another' ? 'mission' : null);
+  }
+
   // ---------- where are we looking ----------
   territory(id) { return this.world.territories.find(t => t.id === id) || null; }
   nearestTerritory() {
@@ -229,7 +255,7 @@ export class Game {
     const near = t && dist(t.x, t.y, this.camera.x, this.camera.y) < half + REGION_W / 2;
     this.alphas = a; this.here = near && a.region > 0.01 ? t : null;
     const shown = this.replay ? this.replay.fight : this.here && this.fights.get(this.here.id);
-    const before = this.lastFight; this.fight = shown && a.battle > 0.35 ? shown : null;
+    const before = this.lastFight; this.fight = shown && a.battle > 0.35 && (this.replay || !this.mission || !shown.auto) ? shown : null; // a mission that resolves itself is only looked at
     if (this.fight && this.fight !== before) { this.lastFight = this.fight; if (before) this.dropPlans(); }
     this.mode = this.fight ? 'battle' : a.region > 0.5 && this.here ? 'region' : 'world';
   }
@@ -293,7 +319,7 @@ export class Game {
   keepPace(f) { if (f.pace && !this.fight) this.speed = f.pace; f.pace = 0; }
   spectate(f) { this.handOver(f); this.paused = false; this.frameBattle(f.territory); }
   autoResolve(f) {
-    if (f.auto || f.battle.phase === 'over') return; this.handOver(f); f.auto = true; this.saveIn = 0; this.keepPace(f);
+    if (f.auto || f.battle.phase === 'over') return; this.handOver(f); f.auto = true; this.saveIn = 0; this.keepPace(f); if (this.mission) this.paused = false; // nothing else is waiting here
     if (this.fight === f) { this.view.selected.clear(); this.zoomOut(); }
   }
   // Fights on as fast as the machine can without the game stuttering, also while the world stands still.
@@ -329,7 +355,7 @@ export class Game {
   }
   // Every battle can be read afterwards, but only one you were watching opens its debrief by itself.
   finishFight(f) {
-    const { result } = f.battle, t = f.territory, watching = this.fight === f && !f.auto, { change = null } = this.world.applyResult(result) || {};
+    const { result } = f.battle, t = f.territory, watching = !!this.mission || (this.fight === f && !f.auto), { change = null } = this.world.applyResult(result) || {};
     const d = { fight: f, territory: t, name: t.name, winner: result.winner, change, loud: watching, card: null };
     this.fights.delete(t.id); this.debriefs = this.debriefs.filter(q => q.loud || q.territory !== t); this.debriefs.push(d); this.saveIn = 0;
     if (watching) return;
@@ -342,18 +368,18 @@ export class Game {
   }
   openDebrief(d) {
     d.card = null; if (d.fight) { this.showDebrief(d); return; }
-    const gone = () => { this.debriefs = this.debriefs.filter(q => q !== d); this.returnTo = null; this.ui.toast(`The game has changed since. The record of ${d.name} can no longer be played.`, 'warn'); };
+    const gone = () => { this.debriefs = this.debriefs.filter(q => q !== d); this.returnTo = null; if (this.mission) this.leaveMission(); this.ui.toast(`The game has changed since. The record of ${d.name} can no longer be played.`, 'warn'); };
     this.restore(d.name, this.rerun(d.saved, this.world), f => { if (f) { d.fight = f; this.showDebrief(d); } else gone(); }, err => { console.error(err); gone(); });
   }
   showDebrief(d) {
     const { fight, change, territory } = d, { battle } = fight, result = battle.result, moments = debrief(battle);
     fight.view ||= new BattleView(battle); this.debriefs = this.debriefs.filter(q => q !== d);
     this.replay = { unread: d, fight, result, moments, time: 0, playing: false, speed: 2, enemies: true, about: null, spot: null, sample: null };
-    this.dropPlans(); this.ui.showDebrief({ battle, result, moments, territory, change }, () => this.closeReplay());
+    this.dropPlans(); if (this.mission) this.ui.clearToasts?.(); this.ui.showDebrief({ battle, result, moments, territory, change: this.mission ? null : change, mission: this.mission }, how => this.closeReplay(how));
     this.frameBattle(territory, 0.8);
   }
-  closeReplay() {
-    if (!this.replay) return;
+  closeReplay(how) {
+    if (!this.replay) return; if (this.mission) { this.leaveMission(how); return; }
     this.replay.fight.view.dispose(); this.replay = null; this.speed = 1; this.saveIn = 0; this.busyAt = this.view.time;
     const back = this.returnTo; this.returnTo = null;
     if (back && this.fights.has(back.territory.id)) { this.frameBattle(back.territory, 0.8); this.paused = true; } // you left a live battle to read this
@@ -380,16 +406,17 @@ export class Game {
     const running = this.started && !this.paused && !this.forces && !this.replay && !this.ended && !this.restoring, dt = running ? real * this.speed : 0;
     if (this.fight) this.fight.teams ||= firstTeams(this.fight.battle); v.teams = this.fight ? this.fight.teams : null;
     if (this.fight && !this.replay) for (const id of v.selected) { const q = this.fight.battle.squad(id); if (!q || !q.active) v.selected.delete(id); }
+    v.still = !running; v.pace = !running ? 0 : this.speed * WORLD_HOURS_PER_SEC * (!this.fight ? 1 : this.fight.battle.phase === 'deploy' ? 0 : WORLD_PACE); // hours of the world in a second, for what flies over the map
     v.planning = this.paused; v.shopping = !!this.forces; v.groups = this.world.groups; v.battles = [...this.fights.values()].map(f => f.battle);
     if (running) {
-      // The world waits while you are placing your squads, so planning never costs you the campaign.
-      if (!this.fight) this.world.step(dt);
+      // The world waits while you are placing your squads, so planning never costs you the campaign. Around a single mission nothing happens at all.
+      if (this.mission) { /* only its battle runs */ } else if (!this.fight) this.world.step(dt);
       else if (this.fight.battle.phase !== 'deploy') this.world.step(dt * WORLD_PACE);
       for (const f of [...this.fights.values()]) this.stepFight(f, dt, real);
     }
     this.runAuto();
     this.applyCheats();
-    this.worldEvents(this.world.drainEvents());
+    this.worldEvents(this.world.drainEvents()); if (this.world.air) this.tellAir();
     for (const f of [...this.fights.values()]) this.battleEvents(f, real);
     v.fightState = {}; for (const f of this.fights.values()) v.fightState[f.territory.id] = battleState(f.battle, { auto: !!f.auto }); // the colour of each battle, for the map as well
     for (const d of this.debriefs) v.fightState[d.territory.id] ||= d.winner === 'blue' ? 'won' : 'lost';
@@ -407,7 +434,7 @@ export class Game {
     if (first) { if (!(this.fight && this.fight.battle.phase !== 'over') && !this.headedForFight()) this.openDebrief(first); return; }
     if (!this.world.over) return;
     if (this.ended) { // the save goes when the last screen has been read, so a reload before that shows it again
-      if (!this.closed && this.ui.end && !this.ui.end.isOpen) { this.closed = true; this.shelf.drop(SAVE_KEY); }
+      if (!this.closed && this.ui.end && !this.ui.end.isOpen) { this.closed = true; this.shelf.finish(SAVE_KEY); }
       return;
     }
     if (live.some(f => f.auto)) return; // a few seconds, and its dead belong on the last screen
@@ -424,8 +451,9 @@ export class Game {
     for (const [t, map] of places) if (!this.regionView.prepare(this.world, t, map, 2.5)) return;
   }
   worldEvents(events) {
-    const log = [];
+    if (this.mission) return; const log = [];
     for (const e of events) {
+      if (e.t === 'air') { if (this.started) this.airNews.push({ e, at: this.view.time }); continue; }
       if (e.t === 'battle') this.startFight(e.spec);
       else if (e.t === 'danger') { if (this.started) this.alarm(e.text, 'bad'); }
       else if (e.t === 'recruit' && e.side === 'blue') { if (this.started) { this.noteFresh(e); this.chime('landed'); } }
@@ -436,6 +464,22 @@ export class Game {
       if (e.text) log.push({ ...e, tone: e.tone || (e.t === 'battle' ? 'contact' : e.t === 'attrition' ? 'warn' : 'info'), source: 'world' });
     }
     if (log.length && this.started) this.ui.radio(log);
+  }
+  // The air war. As long as a Patriot's missile is on its way over the map nobody knows how it ends, so the words wait for the picture. In a battle
+  // there is only word of what is fired at us, of what it hit and of a drone of ours that is lost. The radio has the rest.
+  tellAir() {
+    if (this.mode !== 'battle') for (const name of skyCues(this.world)) this.audio.ui(name);
+    while (this.airNews.length) {
+      const [{ e, at, seen }] = this.airNews, w = this.world, his = e.side === 'red', aloft = this.mode === 'world' && !this.replay && !this.forces;
+      if (!seen) { this.airNews[0].seen = true; if (aloft && (e.what === 'shot' || e.what === 'lost')) droneShot(w, { townId: e.territoryId, side: e.side, hit: e.what === 'lost', from: (w.territories.filter(t => e.text.includes(`Patriot at ${t.name}`)).sort((a, b) => b.name.length - a.name.length)[0] || {}).id }); }
+      if (aloft && (this.view.time === at || undecided(w, e.territoryId)) && this.view.time - at < 3) return; // the picture starts with the next frame
+      this.airNews.shift(); const blind = skies(w).missiles.some(m => m.to === e.territoryId && m.end === 'unseen'), sent = e.what === 'sent' || (e.what === 'missile' && !his);
+      const words = sent ? e.text : { drone: 'Enemy drone', missile: 'Missile', down: 'Shot down', hit: `${{ patriot: 'Patriot', battery: 'Howitzers', rockets: 'Rockets' }[e.unit] || 'Battery'} ${his ? 'lost' : 'destroyed'}`, closed: 'Runway closed', empty: blind ? 'Nobody saw it' : 'Missed', shot: 'Missed', lost: his ? 'Drone shot down' : 'Drone lost', ground: 'On the ground' }[e.what];
+      const grave = his ? ['missile', 'hit', 'closed'].includes(e.what) : e.what === 'lost', quiet = !e.text || e.quiet || sent || (his && e.what === 'shot'); this.note(e.territoryId, words, his ? ['drone', 'missile', 'hit', 'closed'].includes(e.what) : ['lost', 'shot', 'down', 'ground'].includes(e.what));
+      if (his && e.what === 'missile' && this.mode === 'world' && !this.fight && this.speed > 1) this.speed = 1; // an hour is five seconds at four times the speed. He can go faster again at once
+      if (!quiet && (!this.fight || grave)) this.ui.toast(e.text, e.tone || 'info'); if (!sent) { if (his && e.what === 'missile') this.audio.ui('siren'); else if (e.what !== 'shot' && (!this.fight || grave)) this.chime(e.tone === 'bad' || e.tone === 'warn' ? 'alert' : e.tone === 'good' ? 'landed' : 'select'); }
+      if (e.text) this.ui.radio([{ ...e, text: sent ? `${e.text.replace(/, an hour$/, '')} on its way to ${this.territory(e.territoryId).name}, an hour.` : e.text, tone: e.tone || 'info', source: 'world' }]);
+    }
   }
   battleEvents(f, real) {
     const events = f.battle.drainEvents(), watching = this.fight === f; this.spotNewcomers(f);
@@ -457,7 +501,7 @@ export class Game {
     if (!this.started || e.side === 'red' && e.t !== 'bombard') return; const w = this.world, say = (text, sound) => { this.note(e.territoryId, text); this.chime(sound); };
     if (e.t === 'transport') {
       const v = w.transports.find(q => q.id === e.id), g = v && (v.groupId ? w.groups.find(q => q.id === v.groupId) : v.newGroup);
-      if (e.what === 'sent') say(`${g ? `${short(g.name)}: ` : ''}${v && v.squads.length ? plural(v.squads.length, 'squad') : v && v.men ? plural(v.men, 'new man', 'new men') : 'help'}${{ air: ' by plane', sea: ' by ship' }[v && v.by] || ''}${v ? `, ${shortHours(v.left)}` : ' on the way'}`, 'order');
+      if (e.what === 'sent') say(v && g && isDrone(v) ? `${g.name} is ready in ${shortHours(v.left)}` : `${g ? `${short(g.name)}: ` : ''}${v && v.squads.length ? plural(v.squads.length, 'squad') : v && v.men ? plural(v.men, 'new man', 'new men') : 'help'}${{ air: ' by plane', sea: ' by ship' }[v && v.by] || ''}${v ? `, ${shortHours(v.left)}` : ' on the way'}`, 'order');
       else { if (!this.fight || e.tone === 'bad') this.ui.toast(e.text, e.tone); say({ waiting: 'Fresh troops wait here', diverted: 'Fresh troops come here', lost: 'Fresh troops lost' }[e.what] || 'Fresh troops', e.tone === 'bad' ? 'alert' : 'deny'); }
     } else if (e.t === 'bombard') {
       const ours = e.side === 'blue'; if (e.phase === 'start') { if (!ours) this.ui.toast(e.text, 'bad'); say(ours ? 'Our guns open fire' : 'Under shell fire', ours ? 'shelling' : 'alert'); return; }
@@ -483,9 +527,9 @@ export class Game {
   scars(events) { return events.filter(e => e.t === 'tile' || e.t === 'explosion' || e.t === 'casualty' || e.t === 'wreck'); }
 
   // ---------- who is on the way ----------
-  note(territoryId, text) {
+  note(territoryId, text, bad = false) {
     const t = this.territory(territoryId); if (!t) return; this.notes = this.notes.filter(n => this.view.time - n.at < NOTE_LIFE);
-    if (this.notes.some(n => n.id === t.id && n.text === text)) return; const row = this.notes.filter(n => n.id === t.id).length; if (row < 4) this.notes.push({ id: t.id, x: t.x, y: t.y, text, at: this.view.time, row });
+    if (this.notes.some(n => n.id === t.id && n.text === text)) return; const row = this.notes.filter(n => n.id === t.id).length; if (row < 4) this.notes.push({ id: t.id, x: t.x, y: t.y, text, bad, at: this.view.time, row });
   }
   // Replacements for several task forces in the same town are one line.
   noteFresh(e) {
@@ -527,7 +571,7 @@ export class Game {
   // Who can come to this battle, the quickest first. Guns and helicopters alone have no business on the field. covers: what a task force does for this
   // battle from where it stands, 'guns', 'rockets' or 'gunships', and stops doing as soon as it marches.
   helpers(f) {
-    const w = this.world, id = f.territory.id, tubes = (f.battle.sides.blue || {}).tubes || [], covers = g => Object.entries(COVERS).filter(([kind]) => tubes.some(q => q.kind === kind && g.squads.some(s => s.id === q.id))).map(([, name]) => name);
+    if (this.mission) return []; const w = this.world, id = f.territory.id, tubes = (f.battle.sides.blue || {}).tubes || [], covers = g => Object.entries(COVERS).filter(([kind]) => tubes.some(q => q.kind === kind && g.squads.some(s => s.id === q.id))).map(([, name]) => name);
     return w.groups.filter(g => g.side === 'blue' && w.fighters(g) && !g.inBattle && !g.retreating && !(g.move && g.move.path[g.move.path.length - 1] === id)).map(g => { const hours = this.hoursTo(g, id); return hours !== null && { id: g.id, name: g.name, squads: g.squads.length, covers: covers(g), hours, eta: mmss(this.marchTime(hours)) }; }).filter(Boolean).sort((a, b) => a.hours - b.hours).slice(0, 4);
   }
   // How long that task force would be on its way to this battle: the same sum as world.eta() makes once it has its orders, with the towns it has to take on
@@ -566,6 +610,7 @@ export class Game {
   // ---------- cheats ----------
   // The world is saved whole, so it may be changed directly. A battle is saved as its commands, so what helps in a battle is a command too.
   cheat(name, on) {
+    if (this.mission) { this.refuse('There are no cheats in a single mission.'); return; } if (this.cheats.off) { this.refuse('This campaign was started without cheats.'); return; }
     const w = this.world, mine = w.groups.filter(g => g.side === 'blue' && !g.inBattle); this.audio.ui('order');
     if (name === 'give') { w.sides.blue.points += 1000; this.ui.toast('1,000 points added.', 'good'); }
     else if (name === 'heal') {
@@ -664,13 +709,13 @@ export class Game {
       restoring: this.restoring && { name: this.restoring.name, done: this.restoring.done },
       radar: f ? radarSight(this, f) : null,
     }));
-    view.covers = this.ui.covers || []; this.makeRoom();
+    view.covers = this.ui.covers || []; view.panels = this.mode === 'world' && !this.ui.tidy.bare ? this.mapPanels : null; this.makeRoom();
   }
   alarm(text, tone) { this.ui.toast(text, tone); this.audio.ui('alert'); }
   refuse(text) { this.ui.toast(text, 'warn'); this.audio.ui('deny'); }
   clockText() {
-    const h = this.world.time, day = Math.floor(h / 24) + 1, m = Math.floor((h % 1) * 60);
-    return `Day ${day}  ${String(Math.floor(h % 24)).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    const own = this.mission && this.fights.get(this.mission.at), h = own ? battleHour(own.battle.spec, own.battle.time) : this.world.time, day = Math.floor(h / 24) + 1, m = Math.floor((h % 1) * 60);
+    return `${this.mission ? '' : `Day ${day}`}  ${String(Math.floor(h % 24)).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
   }
 
   // ---------- orders ----------
@@ -732,7 +777,7 @@ export class Game {
   openForces(open, want = {}) {
     const v = this.view, el = document.activeElement;
     if (!open) { if (!this.forces) return; this.forces = null; v.shopping = false; this.busyAt = v.time; if (el && el.blur) el.blur(); this.audio.ui('tick'); return; }
-    if (!this.started || this.replay || this.restoring || this.menuOpen) return;
+    if (!this.started || this.replay || this.restoring || this.menuOpen) return; if (this.mission) { this.refuse(NO_HELP); return; }
     if (this.ended) { this.ui.toast('The war is over.', 'info'); return; }
     if (this.fight || this.headedForFight()) { this.ui.toast('Troops are raised on the world map. Press M to go there.', 'info'); return; }
     const g = this.ownGroup(), { siteId = null, groupId = null, fresh = false } = want || {};
@@ -752,13 +797,15 @@ export class Game {
   chooseGroups(ids, add = false) {
     this.evenOut(); const v = this.view, set = v.selectedGroups, list = ids.map(id => this.world.groups.find(g => g.id === id && g.side === 'blue')).filter(Boolean);
     if (!add) set.clear(); const only = list.length === 1 && add && set.has(list[0].id); if (only) set.delete(list[0].id); else for (const g of list) { set.delete(g.id); set.add(g.id); }
-    const last = this.world.groups.find(g => g.id === [...set].pop()); v.selectedGroup = last ? last.id : null; if (last) v.selectedTerritory = last.territoryId; if (add) this.cards = this.cardsNow();
+    const last = this.world.groups.find(g => g.id === [...set].pop()); v.selectedGroup = last ? last.id : null; if (last) v.selectedTerritory = last.post ? last.post.to : last.territoryId; /* with a drone in the air: the town it looks at */ if (add) this.cards = this.cardsNow();
   }
+  // From a key, a list or a tip. A drone brings no town card then when none was open: the map is what he needs now.
+  pickForce(id, add = false) { const v = this.view, open = v.selectedTerritory; this.chooseGroups([id], add); const g = this.ownGroup(); if (!open && g && isDrone(g)) v.selectedTerritory = null; }
   // The town that came with a task force goes along when it marches on. The map keeps still: he has not asked for anything.
   goAlong() {
-    const v = this.view, was = this.stood, g = this.world.groups.find(q => q.id === v.selectedGroup); this.stood = g ? { id: g.id, at: g.territoryId } : null;
-    if (!g || !was || was.id !== g.id || was.at === g.territoryId || v.selectedTerritory !== was.at) return;
-    const still = this.cards === this.cardsNow(); v.selectedTerritory = g.territoryId; if (still) this.cards = this.cardsNow();
+    const v = this.view, was = this.stood, g = this.world.groups.find(q => q.id === v.selectedGroup), at = g && (g.post ? g.post.to : g.territoryId); this.stood = g ? { id: g.id, at } : null; // of a drone in the air the town it looks at
+    if (!g || !was || was.id !== g.id || was.at === at || v.selectedTerritory !== was.at) return;
+    const still = this.cards === this.cardsNow(); v.selectedTerritory = at; if (still) this.cards = this.cardsNow();
   }
   letGo() { const v = this.view; v.selectedGroup = v.selectedTerritory = null; v.selectedGroups.clear(); }
   names(list) { return list.length > 3 ? `${list.length} task forces` : listText(list.map(g => short(g.name))); }
@@ -827,11 +874,11 @@ export class Game {
   }
   // Our own capital comes first, then what is selected, where it is going and the towns next to it, then the enemy capital.
   placesOfInterest(whole) {
-    const { world, view } = this, { blue, red } = world.sides, g = world.groups.find(x => x.id === view.selectedGroup), at = this.territory(g ? g.territoryId : view.selectedTerritory); const goal = g && g.move ? g.move.path.at(-1) : null;
+    const { world, view } = this, { blue, red } = world.sides, g = world.groups.find(x => x.id === view.selectedGroup), at = this.territory(g ? (g.post ? g.post.to : g.territoryId) : view.selectedTerritory); const goal = g && g.move ? g.move.path.at(-1) : null;
     const weight = t => Math.max(at && t === at ? 60 : t.id === goal ? 40 : at && at.neighbors.includes(t.id) ? 12 : 0, !whole ? 0 : t.id === blue.capitalId ? 100 : t.id === red.capitalId ? 6 : t.owner === 'blue' ? 2.5 : 1.5);
     return [...(g && g.move ? [{ x: g.x, y: g.y, weight: 20 }] : []), ...world.territories.map(t => ({ x: t.x, y: t.y, weight: weight(t), troops: world.groups.some(o => o.side === 'blue' && !o.move && o.territoryId === t.id) }))].filter(p => p.weight).sort((a, b) => b.weight - a.weight);
   }
-  homeView() { const { land, minZoom } = this.camera; return this.clearOf(this.placesOfInterest(true), { x: land.w / 2, y: land.h / 2, zoom: minZoom }); }
+  homeView() { const { land, minZoom, held } = this.camera; if (held) return { x: held.x, y: held.y, zoom: minZoom }; return this.clearOf(this.placesOfInterest(true), { x: land.w / 2, y: land.h / 2, zoom: minZoom }); }
   goHome(seconds) { this.unsettled = seconds ? 'home' : 'start'; this.home = this.homeView(); this.camera.flyTo(this.home, seconds); }
   zoomOut() { this.goHome(1.6); }
   // Zooming out past the end puts the map straight. Straight is where the panels leave it free, not the middle of the screen.
@@ -860,7 +907,7 @@ export class Game {
   // The player moves the map himself: nothing slides under him any more.
   ownHand() { this.slide = null; if (this.unsettled === 'card') this.unsettled = null; }
   cycleBattle() {
-    const list = [...this.fights.values()].filter(f => !f.auto); if (!list.length) { this.refuse('There is no battle to go to.'); return; }
+    if (this.mission) { this.refuse('This is a single mission. There is no other battle.'); return; } const list = [...this.fights.values()].filter(f => !f.auto); if (!list.length) { this.refuse('There is no battle to go to.'); return; }
     this.frameBattle(list[(list.indexOf(this.fight) + 1) % list.length].territory);
   }
 
@@ -878,7 +925,7 @@ export class Game {
       },
       onLeave: () => { v.hover = v.goal = v.hoverSquad = v.hoverContact = v.hoverPlan = null; }, // the mouse is on a panel now: nothing on the map is being pointed at
       onClick: (sx, sy, mods) => {
-        if (!this.started || this.replay || !this.barReady()) return; if (this.forces) { this.openForces(false); return; }
+        if (!this.started || this.replay || !this.barReady()) return; if (this.forces) { this.openForces(false); return; } if (this.mission && !this.fight) { this.refuse(FOUGHT_OUT); return; }
         if (this.fight) {
           const f = this.fight, p = f.view.pick(sx, sy); if (this.toEdge(f, p)) return;
           if (this.armedSupport) {
@@ -908,7 +955,7 @@ export class Game {
         this.audio.ui('select');
       },
       onDouble: (sx, sy) => {
-        if (!this.started || this.replay) return;
+        if (!this.started || this.replay || (this.mission && !this.fight)) return;
         if (this.fight) {
           // Double click picks every squad of the same kind, as in any strategy game.
           const p = this.fight.view.pick(sx, sy), s = p && p.kind === 'squad' && this.fight.battle.squad(p.id);
@@ -922,7 +969,7 @@ export class Game {
         if (t) this.frameBattle(t); else this.camera.flyTo({ x: w.x, y: w.y, zoom: this.camera.zoom * 3 }, 0.9);
       },
       onContext: (sx, sy, mods) => {
-        if (!this.started || this.replay) return; if (this.forces) { this.openForces(false); return; }
+        if (!this.started || this.replay) return; if (this.forces) { this.openForces(false); return; } if (this.mission && !this.fight) { this.refuse(FOUGHT_OUT); return; }
         if (this.fight) {
           if (v.armed || this.armedSupport) { this.setArmed(null); this.setSupport(null); return; }
           const f = this.fight, p = f.view.pick(sx, sy); if (this.toEdge(f, p)) return; // never an order to march to the arrow itself
@@ -1012,8 +1059,9 @@ export class Game {
   // dropped: they were dragged there, so back on the counter that was picked up means nothing.
   march(list, sx, sy, dropped = false) {
     const eye = this.eye(), p = this.worldView.pick(sx, sy, eye, this.world), to = this.worldView.goalAt(sx, sy, eye, this.world, p), own = this.ownGroup();
-    if (dropped && own && p && p.id === own.id && (!to || to === own.territoryId || to === goal(own))) return; if (!to) { this.ui.toast(`Send ${this.names(list)} to a town.`, 'info'); return; }
-    const going = list.filter(g => g.move || g.next || g.territoryId !== to); if (!going.length) { this.refuse(`${this.names(list)} ${list.length > 1 ? 'are' : 'is'} already at ${this.territory(to).name}.`); return; }
+    if (dropped && own && p && p.id === own.id && (!to || to === own.territoryId || to === goal(own) || (own.post && to === own.post.to))) return; if (!to) { this.ui.toast(`Send ${this.names(list)} to a town.`, 'info'); return; }
+    const going = list.filter(g => g.move || g.next || g.territoryId !== to || isDrone(g)); // a drone may well circle over its own base
+    if (!going.length) { this.refuse(`${this.names(list)} ${list.length > 1 ? 'are' : 'is'} already at ${this.territory(to).name}.`); return; }
     const r = this.actionsRef.worldCommand({ type: 'move', ...(going.length > 1 ? { groupIds: going.map(g => g.id) } : { groupId: going[0].id }), to }); if (r.ok && !this.settings.marched) { this.set('marched', true); this.ui.clearToasts(); } // he knows how it works now
   }
   // What an order to march takes away. Guns, rockets and helicopters help a battle from where they stand, and helicopters need an airfield or the capital.
@@ -1024,6 +1072,11 @@ export class Game {
       if (kinds.length) this.ui.toast(`${f.territory.name} loses the ${listText(kinds.map(k => k[1]))} of ${who(mine.filter(g => kinds.some(([k]) => fire[k].some(q => q.groupId === g.id))))}.`, 'warn');
     }
     const flying = mine.filter(g => g.squads.some(s => UNIT_TYPES[s.type].air)); if (flying.length && !at.capital && at.kind !== 'airfield') this.ui.toast(`No airfield at ${at.name}. The helicopters of ${this.names(flying)} cannot fly from there.`, 'warn');
+  }
+  // V on the map: the drone, and the next one when that is chosen already. The mouse may lie on a town: then its circle is there at once.
+  nextDrone() {
+    const list = this.world.groups.filter(g => g.side === 'blue' && isDrone(g)), v = this.view; if (!list.length) return this.refuse('We have no drone. Press B, it is under Long range.');
+    this.pickForce(list[(list.findIndex(g => g.id === v.selectedGroup) + 1) % list.length].id); this.audio.ui('select'); if (this.input.mouse.over) this.handlersRef.onMove(v.mouse.sx, v.mouse.sy);
   }
   select(id, add) {
     const s = this.view.selected;
@@ -1037,17 +1090,18 @@ export class Game {
     if (code === 'Escape') return this.escape();
     if (this.menuOpen) return;
     if (this.forces) { if (code === 'KeyB') a.forces(false); else if (/^(Key.|Digit.|Space|Tab|Enter|Equal|Minus)$/.test(code)) this.refuse('Close this screen first, with B or Escape.'); return; }
-    if (this.replay) { if (code === 'Enter') this.ui.debrief.close(); return; }
+    if (this.replay) { if (code === 'Enter') this.ui.debrief.close('again'); return; }
     if (code === 'Space') return a.togglePause();
-    if (code === 'KeyM') return a.zoomOut();
+    if (code === 'KeyM') return this.mission ? this.refuse(NO_WORLD) : a.zoomOut();
     if (code === 'Tab') return this.cycleBattle();
     if (code === 'Equal' || code === 'NumpadAdd') return a.setSpeed(Math.min(4, this.speed * 2));
     if (code === 'Minus' || code === 'NumpadSubtract') return a.setSpeed(Math.max(1, this.speed / 2));
+    if (this.mission && !this.fight) { if (code === 'Enter' || BATTLE_KEYS.has(code)) this.refuse(FOUGHT_OUT); return; }
     if (code === 'Enter') {
       if (this.fight && this.fight.battle.phase === 'deploy') return this.beginBattle();
       const t = this.territory(this.view.selectedTerritory); if (t && !this.fight) this.frameBattle(t); else if (!this.fight) this.refuse('Click a town first, then Enter goes there.'); return;
     }
-    if (!this.fight) { if (code === 'KeyB') a.forces(true); else if (BATTLE_KEYS.has(code)) this.refuse(this.fights.size ? 'That key works in a battle. Zoom into one first.' : 'That key works in a battle, and there is none now.'); return; }
+    if (!this.fight) { if (code === 'KeyB') a.forces(true); else if (code === `Key${SUPPORT_KEYS.recon}` && this.world.air) this.nextDrone(); else if (BATTLE_KEYS.has(code)) this.refuse(this.fights.size ? 'That key works in a battle. Zoom into one first.' : 'That key works in a battle, and there is none now.'); return; }
     if (ORDER_KEYS[code]) return this.arm(ORDER_KEYS[code]);
     if (code === 'KeyG') return mods.shift ? a.toggleGoCode() : a.go();
     if (code === 'KeyX') return a.cancel();
@@ -1145,7 +1199,7 @@ export class Game {
       storeTeam: run((n = null) => this.storeTeam(n)),
       pickTeam: run((n, add = false) => this.pickNumber(n, add)),
       dropTeam: run(n => { if (this.fight && this.fight.teams) delete this.fight.teams[n]; }),
-      selectGroup: run((id, add = false) => { if (id) this.chooseGroups([id], add); else { this.view.selectedGroup = null; this.view.selectedGroups.clear(); } }),
+      selectGroup: run((id, add = false) => { if (id) this.pickForce(id, add); else { this.view.selectedGroup = null; this.view.selectedGroups.clear(); } }),
       selectGroups: run(ids => this.chooseGroups([...(ids || [])])),
       setEdgePan: run(on => { this.set('edgePan', !!on); this.input.setEdgePan(on); }),
       setTips: run(on => this.set('tips', !!on)),
@@ -1170,7 +1224,7 @@ export class Game {
         if (open) { this.pausedBefore = this.paused; this.paused = true; } else this.paused = this.pausedBefore;
         this.menuOpen = open; this.busyAt = this.view.time;
       }),
-      toTitle: run(() => { this.save(); this.dropPlans(); this.showTitle(); }),
+      toTitle: run(() => { const kept = this.save(); this.dropPlans(); this.showTitle(); if (!kept) this.ui.toast(FROM_THERE, 'warn'); }),
       worldCommand: cmd => {
         const r = this.world.command('blue', cmd);
         if (!r.ok) this.refuse(r.reason || 'That is not possible right now.'); else this.audio.ui('order');
@@ -1180,11 +1234,15 @@ export class Game {
         return r;
       },
       // The clock stands still at first: time to look around, raise troops and send them off.
-      newGame: run((seed, level = this.settings.level, size = this.settings.size) => {
-        if (this.restoring) return; this.save(); this.shelf.replace(); this.set('level', level); this.set('size', size);
-        this.adopt(createWorld(Number(seed) || this.randomSeed(), { level, size })); this.begin(); this.paused = true;
+      newGame: run((seed, level = this.settings.level, size = this.settings.size, air = this.settings.air, cheats = this.settings.cheats) => {
+        if (this.restoring) return; this.save(); this.shelf.replace(); this.set('level', level); this.set('size', size); if (air !== undefined) this.set('air', !!air); this.set('cheats', !!cheats);
+        this.adopt(createWorld(Number(seed) || this.randomSeed(), { level, size, ...(air ? { air: true } : {}) }), undefined, [], [], { off: !cheats }); this.begin(); this.paused = true;
       }),
-      undoNewGame: run(() => { if (this.shelf.undoReplace()) this.showTitle(); }),
+      // After the end of a war, to the page where the next one is chosen. Its last screen has been read, so its save goes.
+      newCampaign: run(() => { if (this.ended && !this.closed) { this.closed = true; this.shelf.finish(SAVE_KEY); } this.showTitle('campaign'); }),
+      newMission: run(options => this.startMission(options)),
+      continueMission: run(() => { if (this.restoring) return; this.ui.reset?.(); this.continueGame(MISSION_KEY); }),
+      undoNewGame: run(older => { if (this.shelf.undoReplace(older === true ? OLDER_KEY : PREVIOUS_KEY)) this.showTitle(); }), // older: the other one of the two
       continueGame: run(() => { if (!this.restoring) this.continueGame(); }),
       replay: run(cmd => {
         const r = this.replay; if (!r) return;

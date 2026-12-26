@@ -6,6 +6,7 @@ import { h, setText, setClass, setAttr, setStyle, setHtml, setEnabled, show, onP
 import { squadStrength } from '../world/roster.js';
 import { usesShells, loads, maxLoads } from '../world/supply.js';
 import { fights } from '../world/rules.js';
+import { isDrone, flying, closed } from '../world/air.js';
 import { icon, unitIcon } from './icons.js';
 import { tip } from './tooltip.js';
 import { cap, num, plural, listText, idOf, rosterCounts, squadXp, xpWord, xpPips, xpNext, trainText, kitBlock, groupBlock, billText, shortHours, aboutHours } from './format.js';
@@ -45,6 +46,7 @@ export function waitOf(world, g) {
 }
 // brief: for a narrow row.
 export function groupWhere(world, g, brief = false) {
+  if (world.air && isDrone(g)) return droneWhere(world, g, brief);
   if (g.move) {
     const to = placeName(world, goalOf(g)), eta = typeof world.eta === 'function' ? world.eta(g.id) : 0, w = waitOf(world, g);
     if (w && w.now) return brief ? `Waits for ${w.who}, ${shortHours(w.hours)}` : `Waits at ${w.at} for ${w.who}, ${shortHours(w.hours)}, then on to ${to}`;
@@ -53,6 +55,13 @@ export function groupWhere(world, g, brief = false) {
   }
   if (marchesOn(g)) return brief ? `Taking ${placeName(world, g.territoryId)}` : `Securing ${placeName(world, g.territoryId)}, then on to ${placeName(world, goalOf(g))}`;
   return `${g.inBattle ? 'Fighting at' : 'At'} ${placeName(world, g.territoryId)}`;
+}
+// A drone stands at its base in the books of the world, but what counts is the town under it, or why it is on the ground.
+function droneWhere(world, g, brief) {
+  const f = flying(world, g), base = placeName(world, g.territoryId), left = closed(world, g.territoryId);
+  if (f) return f.over ? `Over ${placeName(world, f.to)}` : `${brief ? 'To' : 'On its way to'} ${placeName(world, f.to)}, ${shortHours(f.left)}`;
+  if (left) return brief ? `Runway closed, ${shortHours(left)}` : `On the ground, the runway is closed for ${shortHours(left)}`;
+  return g.inBattle ? `On the ground, fighting at ${base}` : `On the ground at ${base}`;
 }
 // The coordinated attack a task force takes part in: { territoryId, groupIds, hours, waiting } or null.
 export function jointOf(world, g) { const to = goalOf(g), j = to && typeof world.joint === 'function' ? world.joint(to, 'blue') : null; return j && j.groupIds.includes(g.id) ? j : null; }
@@ -65,10 +74,10 @@ export const DONT_WAIT = 'Marches on at once and arrives alone. The others still
 const ORDER = Object.keys(UNIT_TYPES);
 export const unitName = type => UNIT_TYPES[type].name.replace(/ (team|pair|squad|cell)$/, '');
 // For a narrow row.
-const TIGHT = { ifv: 'IFV', tank: 'Battle tank', cmdv: 'Command vehicle', aa: 'Air defence', battery: 'Howitzers', rockets: 'Rocket battery', gunship: 'Helicopters', truck: 'Supply trucks' };
+const TIGHT = { ifv: 'IFV', tank: 'Battle tank', cmdv: 'Command vehicle', aa: 'Air defence', battery: 'Howitzers', rockets: 'Rocket battery', gunship: 'Helicopters', truck: 'Supply trucks', patriot: 'Patriot' };
 export const tightName = type => TIGHT[type] || UNIT_TYPES[type].name.replace(/ gun team$/, ' gun');
 export const byType = squads => [...squads].sort((a, b) => ORDER.indexOf(a.type) - ORDER.indexOf(b.type));
-const SAY = { battery: 'howitzer battery', gunship: 'attack helicopters' };
+const SAY = { battery: 'howitzer battery', gunship: 'attack helicopters', patriot: 'Patriot battery' };
 export function typesText(types) { const n = new Map(); for (const t of [...types].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b))) n.set(t, (n.get(t) || 0) + 1); return cap([...n].map(([t, k]) => `${k > 1 ? `${k} ` : ''}${SAY[t] || unitName(t).toLowerCase()}`).join(', ')); }
 export const mixText = squads => typesText(squads.map(q => q.type));
 // Who can deal with what. An IFV hurts everything on wheels, but its gun does not get through a tank.

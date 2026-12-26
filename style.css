@@ -512,7 +512,8 @@ button.stat:hover { background: var(--raised); }
 .order-hint.plan { background: var(--plan); color: #10151c; }
 /* Above the room of the cards, also while nobody is selected, so neither it nor the cards ever move. */
 .deploybar { position: absolute; left: 0; right: 0; bottom: calc(11.2rem + 2px); display: flex; align-items: center; gap: .7rem; height: 3.1rem; padding: 0 .5rem 0 .8rem; }
-.deploybar h2 { white-space: nowrap; }
+.deploybar h2 { flex: none; line-height: 1.12; white-space: nowrap; } /* what wins, in two lines: as wide as the longer one */
+.deploybar h2 span { display: block; }
 .deploybar p { flex: 1 1 0; min-width: 0; max-height: 2.6em; overflow: hidden; font-size: .9rem; line-height: 1.3; color: var(--muted); }
 .deploybar button { flex: none; }
 .deploybar .primary { font-size: 1.1rem; padding: .5rem 1.4rem; }
@@ -761,48 +762,101 @@ button.stat:hover { background: var(--raised); }
 /* ---------- title and end ---------- */
 .screen { position: absolute; inset: 0; pointer-events: auto; background: var(--ink); z-index: 5; }
 .title { display: flex; }
-.title-side { width: 32rem; flex: none; padding: 2.2rem 2.4rem; overflow-y: auto; border-right: 1px solid #000; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
-.title-map { flex: 1; min-width: 0; overflow: hidden; }
+.title-side { width: 32rem; flex: none; display: flex; flex-direction: column; padding: 2.7rem 2.2rem 1.4rem; overflow-y: auto; border-right: 1px solid #000; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.title-map { flex: 1; min-width: 0; overflow: hidden; position: relative; }
+.title-map::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 2.4rem; background: linear-gradient(90deg, rgba(28, 31, 26, .38), rgba(28, 31, 26, 0)); } /* the sheet goes under the panel */
 .title-map svg { width: 100%; height: 100%; display: block; }
-.title h1 { font-size: 4.2rem; line-height: .86; letter-spacing: .01em; color: var(--paper); }
-.title h1 span { display: block; }
+.title h1 { font-size: 4.6rem; line-height: .86; letter-spacing: .01em; color: var(--paper); }
+.title h1 span:last-child { display: block; }
 .tagline { margin: .8rem 0 1.2rem; font-size: 1.05rem; max-width: 27rem; }
+.title-head { flex: none; }
+.title .tagline { margin: .7rem 0 1.5rem; font-size: 1rem; max-width: none; color: var(--muted); text-wrap: balance; }
+.phone-line { display: none; margin: -.9rem 0 1.2rem; font-weight: 600; }
 .primary.wide { width: 100%; padding: .7rem 1rem; font-size: 1.1rem; text-align: center; }
-.saved { margin-bottom: 1.1rem; }
-.saved .fine { margin-top: .3rem; }
-.pickers { display: grid; grid-template-columns: 1fr 1fr; gap: 1.1rem; }
-.pickers h3 { margin: 0 0 .25rem; }
-.pickers > div { min-width: 0; }
-.terms { margin: .4rem 0 .6rem; min-height: 4.8rem; }
-.undo { display: flex; align-items: center; justify-content: space-between; gap: .8rem; margin-top: .4rem; }
+
+/* The main menu: large buttons, all of one size, so a longer line under a name moves nothing. */
+.entries { display: flex; flex-direction: column; gap: .55rem; }
+.entry { display: flex; align-items: center; gap: 1.1rem; width: 100%; height: 5.1rem; padding: 0 1.2rem; border: 1px solid var(--line); border-radius: 2px; background: var(--panel); }
+.entry:hover { background: var(--raised); border-color: var(--line-strong); }
+.entry-sign .ico { width: 1.9rem; height: 1.9rem; stroke-width: 1.4; }
+.entry-sign { flex: none; color: var(--muted); }
+.entry:hover .entry-sign { color: var(--paper); }
+.entry-words { min-width: 0; display: flex; flex-direction: column; gap: .12rem; }
+.entry-name { font-family: var(--label); font-weight: 700; text-transform: uppercase; letter-spacing: .05em; font-size: 1.6rem; line-height: 1; padding-top: .15rem; color: var(--paper); }
+.entry-line { font-size: .9rem; line-height: 1.2; text-wrap: balance; color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.entry.is-strong { background: var(--paper); border-color: var(--paper); }
+.entry.is-strong:hover { background: #f4eedd; }
+.entry.is-strong .entry-sign, .entry.is-strong .entry-name { color: var(--ink); }
+.entry.is-strong .entry-line { color: #55584b; }
+
+/* A page of the menu: Back and its name stand where the first button stood, and Start is always in the same place too. */
+.page-head { flex: none; display: flex; align-items: center; gap: 1rem; margin-bottom: 1.2rem; }
+.page-head h2 { font-size: 1.9rem; line-height: 1; padding-top: .35rem; color: var(--paper); }
+.back { flex: none; display: flex; align-items: center; gap: .3rem; padding: .4rem .8rem .4rem .45rem; }
+.back .ico { width: 1.1rem; height: 1.1rem; }
+.title-page { flex: none; display: flex; flex-direction: column; gap: .6rem; min-height: 31rem; }
+.page-end { margin-top: auto; display: flex; flex-direction: column; gap: .4rem; }
+.pick { display: grid; grid-template-columns: 5rem 1fr; align-items: center; }
+.pick h3, .pick label { margin: 0; padding-top: .15rem; font-family: var(--label); font-weight: 700; font-size: 1rem; line-height: 1.2; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.pick .choice button { display: flex; align-items: center; justify-content: center; gap: .45rem; min-width: 0; min-height: 2.4rem; padding: .2rem .3rem; }
+.pick .choice .ico { flex: none; }
+.pick .his { fill: var(--belief); }
+.place-row .choice button { flex-direction: column; gap: .2rem; min-height: 3.9rem; font-size: .85rem; }
+.place-row .choice .ico { width: 1.6rem; height: 1.6rem; }
+.help-row { display: block; }
+.help-row h3 { display: none; }
+.choice-line { min-height: 2.7rem; margin: .5rem 0 0 5rem; font-size: .92rem; color: var(--muted); text-wrap: balance; }
+.choice-line strong { color: var(--text); font-weight: 600; }
+.seed-box { display: flex; gap: .4rem; }
+.seed-box input { flex: 1; min-width: 0; background: #151813; border: 1px solid var(--line-strong); border-radius: 2px; padding: .5rem .65rem; font-family: var(--mono); user-select: text; -webkit-user-select: text; }
+.seed-box .square { border: 1px solid var(--line-strong); border-radius: 2px; width: 2.5rem; height: auto; }
+.undo { display: flex; align-items: center; justify-content: space-between; gap: .8rem; text-wrap: balance; }
 .undo .quiet { flex: none; color: var(--text); }
-.new-game label { align-self: center; font-family: var(--label); text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 700; }
-.seed-row { display: flex; gap: .4rem; margin: .2rem 0 .3rem; }
-.seed-row input { flex: 1; min-width: 0; background: #151813; border: 1px solid var(--line-strong); border-radius: 2px; padding: .5rem .65rem; font-family: var(--mono); user-select: text; -webkit-user-select: text; }
-.seed-row .square { border: 1px solid var(--line-strong); border-radius: 2px; width: 2.5rem; height: auto; }
-.seed-row .primary, .seed-row .quiet { padding: .5rem 1.1rem; }
-.settings { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; margin-top: 1rem; border-top: 1px solid var(--line); padding-top: .8rem; color: var(--muted); }
+.start-row { display: flex; gap: .5rem; }
+.start { flex: 1; padding: .75rem 1rem; font-size: 1.2rem; text-align: center; }
+.random { flex: none; display: flex; align-items: center; gap: .5rem; padding: 0 1rem; }
+/* How large it will be: a frame for every squad, ours with their signs and his empty. Two lines each, so nothing moves when there are more of them. */
+.counts { display: grid; grid-template-columns: 1fr 1fr; gap: 1.2rem; padding-top: .75rem; border-top: 1px solid var(--line); }
+.count p { display: flex; justify-content: space-between; align-items: baseline; font-size: .92rem; color: var(--muted); }
+.count strong { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text); }
+.count-signs { display: flex; flex-wrap: wrap; align-content: flex-start; gap: .1rem .18rem; height: 2.7rem; margin-top: .25rem; }
+.count-signs .ico { width: 1.12rem; height: 1.12rem; }
+.count.ours .count-signs { color: var(--plan-text); }
+.count.his .count-signs { color: var(--belief-text); }
+.settings { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1rem; margin-top: auto; border-top: 1px solid var(--line); padding-top: .8rem; color: var(--muted); }
 .settings .check { margin: 0; white-space: nowrap; }
 .check { display: flex; align-items: center; gap: .5rem; font-size: .92rem; color: var(--muted); cursor: pointer; }
 .check input { accent-color: var(--paper); width: 1rem; height: 1rem; }
-.howto { margin-top: 1.1rem; border-top: 1px solid var(--line); padding-top: .8rem; }
-.guide { display: grid; grid-template-columns: max-content 1fr; gap: .35rem 1rem; font-size: .93rem; }
-.howto .guide { margin-top: .4rem; }
+.guide dl { display: grid; grid-template-columns: 5.2rem 1fr; gap: .4rem 1rem; }
 .guide dt { color: var(--muted); line-height: 1.5; }
+.guide h3 { margin: 0 0 .55rem; }
+.guide section + section { margin-top: 1.1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+.title-page.help { min-height: 34.7rem; } /* the longest of its parts, so the switch under them stands still */
+.help-part { margin-top: .5rem; }
+.help .guide { font-size: .88rem; }
+.help .guide dl { gap: .28rem .8rem; }
+.help .guide h3 { margin-bottom: .35rem; }
+.help .guide section + section { margin-top: .7rem; padding-top: .7rem; }
+.help .key-list { columns: 1; column-gap: 1.2rem; }
+.help .key-list dl { grid-template-columns: 7rem 1fr; gap: .5rem .6rem; font-size: .92rem; line-height: 1.2; }
+.help .key-list.is-double { columns: 2; }
+.help .is-double dl { grid-template-columns: 5.2rem 1fr; gap: .42rem .5rem; font-size: .87rem; }
+.help .is-double kbd { font-size: .72rem; padding: .15rem .25rem; }
 
 /* ---------- menu ---------- */
 .menu, .restoring { position: absolute; inset: 0; pointer-events: auto; display: grid; place-items: center; background: rgba(28, 31, 26, .6); z-index: 7; }
-.menu-card { display: flex; width: 61rem; max-width: calc(100vw - 2rem); max-height: calc(100vh - 2rem); }
+.menu-card { display: flex; width: 61rem; height: 48rem; max-width: calc(100vw - 2rem); max-height: calc(100vh - 2rem); } /* one height for every page, so no button moves */
 .menu-side { flex: none; width: 19.5rem; padding: 1.2rem 1.3rem 1.3rem; display: flex; flex-direction: column; gap: .5rem; border-right: 1px solid var(--line); overflow-y: auto; }
 .menu-side h1 { font-size: 2.3rem; line-height: 1; color: var(--paper); }
 .menu-side .primary.wide { margin: .4rem 0 .2rem; }
 .menu-side hr { border: 0; border-top: 1px solid var(--line); margin: .3rem 0; }
-.menu-page { flex: 1; min-width: 0; padding: 1.4rem 1.5rem; overflow-y: auto; min-height: 33rem; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
-.menu-page .guide { gap: .8rem 1.2rem; font-size: 1rem; }
+.menu-page { flex: 1; min-width: 0; padding: 1.4rem 1.5rem; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.menu-page .guide { font-size: 1rem; }
+.menu-page .guide dl { gap: .8rem 1.2rem; }
 .key-list { columns: 2; column-gap: 1.6rem; }
-.key-list section { break-inside: avoid; margin-bottom: .8rem; }
+.key-list section { break-inside: avoid; margin-bottom: .6rem; }
 .key-list h3 { margin: 0 0 .3rem; }
-.key-list dl { display: grid; grid-template-columns: 6.9rem 1fr; gap: .22rem .6rem; font-size: .9rem; align-items: center; }
+.key-list dl { display: grid; grid-template-columns: 6.9rem 1fr; gap: .1rem .6rem; font-size: .9rem; align-items: center; }
 .key-list dt { font: inherit; line-height: 1; letter-spacing: 0; text-transform: none; }
 .restoring .panel { width: 24rem; max-width: 90vw; padding: 1.1rem 1.3rem 1.3rem; }
 .restoring .bar { margin-top: .7rem; }
@@ -838,24 +892,56 @@ button.stat:hover { background: var(--raised); }
   .tabs.is-crowded ~ .stat .stat-label { display: none; }
   .key { width: 3.4rem; }
   .key.support { width: 3.9rem; }
-  .title-side { width: 30rem; }
-  .settings { gap: .5rem 1rem; }
   .xp b { width: .4rem; }
   .sheet { width: 24rem; }
   .replaybar { left: calc(24rem + var(--gap) * 2); }
 }
 @media (max-height: 760px) {
-  .title-side { padding: 1.3rem 2rem; }
+  .title-side { padding: 1.9rem 2.2rem .9rem; }
+  .title h1 { font-size: 3.7rem; }
+  .title .tagline { margin: .5rem 0 1.1rem; }
+  .settings { padding-top: .6rem; }
+}
+/* A small laptop with the bars of the browser: the title on one line, so that every page still fits. */
+@media (min-width: 761px) and (max-height: 690px) {
+  .title-side { padding-top: 1.4rem; }
   .title h1 { font-size: 3.5rem; }
-  .tagline { margin: .6rem 0 1rem; }
-  .howto, .settings { margin-top: .8rem; padding-top: .6rem; }
+  .title h1 span:last-child { display: inline; }
+  .page-head { margin-bottom: .8rem; }
+}
+@media (max-height: 620px) { .title-page.help { min-height: 0; } }
+/* A phone or a very small window: the map becomes a strip above the title, and the page says what the game is made for. */
+@media (max-width: 760px), (max-height: 520px), (hover: none) and (pointer: coarse) { .phone-line { display: block; } }
+@media (max-width: 760px) {
+  :root { font-size: 14px; }
+  .title { flex-direction: column; overflow-y: auto; }
+  .title-side { order: 1; width: 100%; flex: 1 0 auto; padding: 1.3rem 1.2rem 1rem; border-right: 0; overflow: visible; }
+  .title-map { flex: 0 0 10.8rem; }
+  .title-map::after { inset: auto 0 0 0; width: auto; height: 1.4rem; background: linear-gradient(0deg, rgba(28, 31, 26, .38), rgba(28, 31, 26, 0)); }
+  .title h1 { font-size: 3.9rem; }
+  .phone-line { margin: -.6rem 0 1.1rem; }
+  .settings { margin-top: 1.4rem; }
+  .count-signs { gap: .1rem; }
+  .count-signs .ico { width: 1.02rem; }
+}
+/* Whatever else the top bar has no room for, the sound and the menu stay on the screen. */
+@media (max-width: 1000px) { .sys { position: absolute; right: 0; top: 0; bottom: 0; align-items: center; padding: 0 .4rem; background: var(--panel); } }
+@media (max-width: 760px) { /* and so does Begin */
+  .deploybar { left: 50%; right: auto; width: calc(100vw - 2 * var(--gap)); transform: translateX(-50%); justify-content: space-between; gap: .3rem; padding: 0 .3rem 0 .5rem; }
+  .deploybar h2 { font-size: 1.05rem; }
+  .deploybar p { display: none; }
+  .deploybar button { padding: .45rem .35rem; }
+  .deploybar .primary { padding: .5rem .8rem; }
+  .menu-card { flex-direction: column; overflow-y: auto; }
+  .menu-side { width: auto; border-right: 0; border-bottom: 1px solid var(--line); overflow: visible; }
+  .menu-page { flex: none; overflow: visible; }
 }
 /* No condensed font on this computer: smaller labels, or they run into each other. */
 .wide-labels h1 { letter-spacing: -.02em; }
 .wide-labels .key-label, .wide-labels .card-word, .wide-labels .hull-word { font-size: .68rem; letter-spacing: 0; }
 .wide-labels .crumb, .wide-labels .tab-name, .wide-labels h2 { font-size: .95rem; letter-spacing: 0; }
 .wide-labels .unit-name, .wide-labels .pack-name { font-size: .88rem; letter-spacing: -.01em; }
-.wide-labels .unit-good, .wide-labels .unit-line, .wide-labels .roster-type, .wide-labels .place-name { font-size: .8rem; }
+.wide-labels .unit-good, .wide-labels .unit-line, .wide-labels .roster-type, .wide-labels .place-name, .wide-labels .aim { font-size: .8rem; }
 .wide-labels dt, .wide-labels .stat-label, .wide-labels h3 { font-size: .78rem; letter-spacing: .02em; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
@@ -916,6 +1002,19 @@ button.stat:hover { background: var(--raised); }
 .tag .ico.sym { width: 1.25rem; height: 1.25rem; margin: -.15rem 0; }
 .tag.dim { color: var(--muted); border-style: dashed; }
 .tags.slim { border-top: 1px solid var(--line); padding: .35rem .6rem; }
+/* A campaign with an air war. The row Missile stands under Bombard in every town he holds, so what is above it keeps its height, whatever happens there. */
+.fires.is-steady { min-height: calc(5.5rem + 3px); } /* a button, or the bar of the guns that fire, and two lines */
+.fires.is-steady.is-many { min-height: calc(7.75rem + 5px); }
+.fires.is-steady .fine { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.missile-row { display: grid; grid-template-columns: 2.9rem 1fr 1fr 3.2rem; align-items: center; gap: .3rem; font-size: .92rem; }
+.missile-row .cost { color: var(--muted); font-size: .87rem; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.aim { display: flex; align-items: center; justify-content: center; gap: .2rem; min-width: 0; height: 2rem; padding: 0; font-family: var(--narrow); font-weight: 500; font-size: .98rem; overflow: hidden; }
+.aim .ico { width: 1.15rem; height: 1.15rem; }
+.missile .fine { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.in-air .tag.land { order: 1; } /* behind the guns and the Patriot: closed for some hours it is a long one, and two lines have to do */
+.in-air .tag.land ~ .tag.warn, .in-air .tag.land ~ .tag.bad:not(:has(.sym)) { order: 2; }
+.no-air .air-only { display: none; }
+.no-war .war-only { display: none; }
 
 /* ---------- task forces, wherever they are listed ---------- */
 /* The colour on the map. Some of the eight are dark, so all of them get a light edge. */
@@ -973,7 +1072,7 @@ li.is-chosen, .is-chosen.force-new { background: var(--raised); border-left-colo
 .forces-card > div + div { border-left: 1px solid var(--line); }
 .forces-card .panel-head { flex: none; padding: .3rem .8rem; }
 .force-new { display: flex; align-items: center; gap: .6rem; flex: none; padding: .7rem .8rem .7rem calc(.8rem - 3px); font-weight: 600; border-bottom: 1px solid var(--line); }
-.force-new:hover, .force-row:hover { background: var(--raised); }
+.force-new:hover, .force-row:not([aria-disabled]):hover { background: var(--raised); }
 .force-list, .forces-scroll, .places { flex: 1; min-height: 0; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 .force-list > li { border-bottom: 1px solid var(--line); }
 .force-row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; column-gap: .5rem; width: 100%; padding: .4rem .8rem .3rem calc(.8rem - 3px); }

@@ -7,6 +7,7 @@
 import { clamp } from '../core/math.js';
 import { TICKS_PER_HOUR, TIDY_HOURS, SETTLE_HOURS, isTruck, pointOnRoad, short, stands } from './rules.js';
 import { TRUCK, truckRoute, whereabouts } from './transports.js';
+import { closed } from './air.js';
 
 export const LOADS = { battery: 3, rockets: 1, gunship: 2 };   // missions of a full stock
 export const LOW_SUPPLY = 0.3;                                 // below this, men start to drop out
@@ -42,7 +43,7 @@ function addStores(g, amount) { for (const sq of trucks(g)) { const n = Math.min
 // ---------- where it comes from ----------
 // How well supplies come in at a town: 1 in the capital, half as well at a port or an airfield, 0 when nothing can land or somebody is fighting for it.
 export function sourceAt(world, side, t) {
-  if (t.owner !== side || !t.supplied || t.battleId || (t.capture && t.capture.side !== side)) return 0;
+  if (t.owner !== side || !t.supplied || t.battleId || (t.capture && t.capture.side !== side) || closed(world, t.id)) return 0;
   const how = world.landing(t.id); return !how || world.time - (t.takenAt ?? -99) < SETTLE_HOURS ? 0 : how === 'base' ? 1 : SLOWER;
 }
 const open = (side, t) => t.owner === side && t.supplied && !t.battleId;

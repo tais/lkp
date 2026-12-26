@@ -1,69 +1,80 @@
-// Full screens: the title and the end of a campaign.
-import { hashSeed } from '../core/rng.js';
-import { h, setText, setClass, setAttr, show, onPress } from './dom.js';
-import { icon } from './icons.js';
+// Full screens: the title with the main menu, and the end of a campaign.
+import { h, setText, setClass, show, onPress } from './dom.js';
+import { MENU_SIGNS } from './signs.js';
 import { titleMap } from './titleMap.js';
-import { howTo, Volume } from './menu.js';
-import { LEVELS, SIZES } from '../world/world.js';
-import { plural, rankName, levelName, sizeName, savedText, listText } from './format.js';
+import { Volume } from './menu.js';
+import { CampaignPage, MissionPage, HelpPage, askFirst, randomSeed, row } from './titlePages.js';
+import { plural, rankName, levelName, sizeName, savedLine, missionLine } from './format.js';
+export { parseSeed, randomSeed } from './titlePages.js';
 
-// Words work as seeds too, so players can share "ardennes" instead of a number.
-export function parseSeed(text) {
-  const t = String(text ?? '').trim();
-  if (!t) return randomSeed();
-  return /^\d{1,9}$/.test(t) && Number(t) > 0 ? Number(t) : (hashSeed(t.toLowerCase()) % 899999999) + 1;
-}
-export const randomSeed = () => 1000 + Math.floor(Math.random() * 899000);
+// A large button of the main menu: a sign, a name, and at most one short line.
+function entry(sign, name, fn) { const line = h('span.entry-line'); return { line, el: onPress(h('button.entry', null, h('span.entry-sign', { html: sign }), h('span.entry-words', null, h('span.entry-name', { text: name }), line)), fn) }; }
+const SMALL = '(max-width: 760px), (max-height: 520px), (hover: none) and (pointer: coarse)', small = () => typeof matchMedia === 'function' && matchMedia(SMALL).matches; // the same as for .phone-line in style.css
+const DIRECTION = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
 
+// The main menu and its pages, all in the panel beside the map. Only what stands between the title and the settings changes.
 export class TitleScreen {
-  // edge: the screen edge setting, shared with the menu.
-  constructor({ actions, state }, edge, onNew, onContinue) {
-    this.actions = actions; this.edge = edge; this.level = this.size = 'normal';
-    this.cont = onPress(h('button.primary.wide', { text: 'Continue campaign' }), onContinue); this.saved = h('p.fine');
-    this.savedBox = h('div.saved', { hidden: '' }, this.cont, this.saved);
-
-    this.levels = Object.keys(LEVELS).map(key => ({ key, el: onPress(h('button', { role: 'radio', text: LEVELS[key].name }), () => this.pick(key)) }));
-    this.sizes = Object.keys(SIZES).map(key => ({ key, el: onPress(h('button', { role: 'radio', text: SIZES[key].name }), () => this.pickSize(key)) }));
-    this.terms = h('p.fine.terms', { id: 'level-terms' }); this.extent = h('p.fine.terms', { id: 'size-terms' });
-    this.seed = h('input', { type: 'text', id: 'seed', autocomplete: 'off', spellcheck: 'false', maxlength: '24', title: 'A number or a word. The same seed always gives the same world.' });
-    this.dice = onPress(h('button.square', { html: icon('dice'), 'aria-label': 'Another seed' }), () => { this.seed.value = String(randomSeed()); });
-    this.start = h('button.primary', { type: 'submit', text: 'New campaign' });
-    this.form = h('form.new-game', { on: { submit: e => { e.preventDefault(); onNew(parseSeed(this.seed.value), this.level, this.size); } } },
-      h('div.pickers', null,
-        h('div', null, h('h3', { text: 'Level' }), h('div.choice', { role: 'radiogroup', 'aria-label': 'Level', 'aria-describedby': 'level-terms' }, ...this.levels.map(l => l.el)), this.terms),
-        h('div', null, h('h3', { text: 'Map' }), h('div.choice', { role: 'radiogroup', 'aria-label': 'Map', 'aria-describedby': 'size-terms' }, ...this.sizes.map(l => l.el)), this.extent)),
-      h('div.seed-row', null, h('label', { for: 'seed', text: 'Seed' }), this.seed, this.dice, this.start));
-    this.warning = h('p.fine.warn', { text: 'This replaces the saved campaign. You can undo it here.', hidden: '' });
-    this.undoText = h('span'); this.undo = h('p.fine.undo', { hidden: '' }, this.undoText, onPress(h('button.quiet', { text: 'Bring it back' }), () => { if (actions.undoNewGame) actions.undoNewGame(); }));
+  // edge: the screen edge setting, shared with the menu of the game. go: { start, resume, mission, resumeMission }.
+  constructor({ actions, state }, edge, go) {
+    this.edge = edge; this.page = 'main';
+    const start = fn => (...chosen) => { if (this.asked || !small()) fn(...chosen); else this.ask(true); };
+    this.pages = { campaign: new CampaignPage({ actions, start: start(go.start) }), mission: new MissionPage({ start: start(go.mission) }), help: new HelpPage({ actions, state }) };
+    this.cont = entry(MENU_SIGNS.goOn, 'Continue', go.resume); this.contMission = entry(MENU_SIGNS.goOn, 'Continue mission', go.resumeMission);
+    this.campaign = entry(MENU_SIGNS.campaign, 'New campaign', () => this.turn('campaign')); this.mission = entry(MENU_SIGNS.mission, 'Single mission', () => this.turn('mission')); this.help = entry(MENU_SIGNS.help, 'Help', () => this.turn('help'));
+    this.entries = [this.cont, this.contMission, this.campaign, this.mission, this.help]; this.main = h('nav.entries', { 'aria-label': 'Main menu' }, ...this.entries.map(e => e.el)); setText(this.help.line, 'How to play, and every key');
+    this.back = onPress(h('button.quiet.back', { html: MENU_SIGNS.back }, h('span', { text: 'Back' })), () => this.turn('main')); this.heading = h('h2'); this.head = h('div.page-head', { hidden: '' }, this.back, this.heading);
 
     this.edgeBox = h('input', { type: 'checkbox', id: 'edge' }); this.edgeBox.addEventListener('change', () => edge.set(this.edgeBox.checked));
     this.volume = new Volume({ actions, state });
     this.map = h('div.title-map', { 'aria-hidden': 'true' });
-    this.el = h('section.screen.title', { 'aria-label': 'Last Known Position', hidden: '' }, h('div.title-side', null,
-      h('div.title-head', null, h('h1', null, h('span', { text: 'Last' }), ' ', h('span', { text: 'Known' }), ' ', h('span', { text: 'Position' })), h('p.tagline', { text: 'You command from the world map down to a single street. The map shows what your soldiers believe, not what is true.' })),
-      this.savedBox, this.form, this.warning, this.undo,
-      h('div.settings', null, h('div.setting', null, h('span', { text: 'Volume' }), this.volume.el), h('label.check', { for: 'edge' }, this.edgeBox, h('span', { text: 'Move map at screen edge' }))),
-      h('div.howto', null, h('h2', { text: 'How to play' }), howTo(true))), this.map);
+    this.side = h('div.title-side', null,
+      h('div.title-head', null, h('h1', null, h('span', { text: 'Last' }), ' ', h('span', { text: 'Known' }), ' ', h('span', { text: 'Position' })), h('p.tagline', { text: 'The map shows what your soldiers believe, not the truth.' }), h('p.phone-line.warn', { text: 'Made for a computer with a mouse.' })),
+      this.main, this.head, ...Object.values(this.pages).map(p => p.el),
+      h('div.settings', null, h('div.setting', null, h('span', { text: 'Volume' }), this.volume.el), h('label.check', { for: 'edge' }, this.edgeBox, h('span', { text: 'Move map at screen edge' }))));
+    this.el = h('section.screen.title', { 'aria-label': 'Last Known Position', hidden: '' }, this.side, this.map);
   }
-  pick(level) {
-    this.level = LEVELS[level] ? level : 'normal'; setText(this.terms, LEVELS[this.level].desc);
-    for (const l of this.levels) { const on = l.key === this.level; setClass(l.el, 'is-on', on); setAttr(l.el, 'aria-checked', on ? 'true' : 'false'); }
+  ask(on) { this.asked = on; askFirst(this.pages.campaign, on); askFirst(this.pages.mission, on); }
+  // A word for what is on the screen, see twice.js.
+  get at() { return this.isOpen ? `${this.page}${this.asked ? ', asked' : ''}` : ''; }
+  get seed() { return this.pages.campaign.seed; }
+  get form() { return this.pages.campaign.form; }
+  // page: 'main', 'campaign', 'mission' or 'help'. Back on the main page the button that led away has the focus again.
+  turn(page) {
+    const from = this.page, to = this.pages[page]; this.page = to ? page : 'main'; show(this.main, !to); show(this.head, !!to); for (const k in this.pages) show(this.pages[k].el, k === page);
+    if (page === 'help') to.open(this.air || this.pages.campaign.air.value); if (to) setText(this.heading, to.name); this.side.scrollTop = this.el.scrollTop = 0; this.first(from).focus({ preventScroll: true });
   }
-  pickSize(size) {
-    this.size = SIZES[size] ? size : 'normal'; setText(this.extent, SIZES[this.size].desc);
-    for (const l of this.sizes) { const on = l.key === this.size; setClass(l.el, 'is-on', on); setAttr(l.el, 'aria-checked', on ? 'true' : 'false'); }
-  }
-  // saved and previous: { day, held, towns, level, size, seed, battles:[name] }, the campaign to continue and the one the last new campaign replaced.
-  open({ canContinue = false, seed = randomSeed(), saved = null, previous = null, level = 'normal', size = 'normal' } = {}) {
+  // What Enter presses when nothing else has the focus.
+  first(from = 'main') { const to = this.pages[this.page]; if (to) return to.first; return (from !== 'main' && this[from] ? this[from] : this.entries.find(e => !e.el.hasAttribute('hidden'))).el; }
+  // saved, previous and older: { day, held, towns, level, size, seed, battles: [name] }, the campaign to continue, the one that the last new campaign replaced, and the longest from before that.
+  // mission: one that was left halfway, its choices and { name, minutes, over }, or null. choices: those the page of a single mission opens with.
+  open({ canContinue = false, seed = randomSeed(), saved = null, previous = null, older = null, mission = null, choices = null, level = 'normal', size = 'normal', air = false, cheats = false, page = 'main' } = {}) {
     this.edge.apply(); this.edgeBox.checked = this.edge.on; // not in the constructor: the game is still being built then
-    this.seed.value = String(seed); this.pick(level); this.pickSize(size); show(this.savedBox, canContinue); show(this.warning, canContinue);
-    setText(this.saved, saved ? `${savedText(saved)}${saved.battles && saved.battles.length ? ` Fighting at ${listText(saved.battles)}.` : ''}` : ''); show(this.saved, !!saved);
-    show(this.undo, !!previous); if (previous) setText(this.undoText, `Replaced: ${savedText(previous).replace('Day', 'day')}`);
-    this.start.className = canContinue ? 'quiet' : 'primary';
+    const fresh = !canContinue && !mission; show(this.cont.el, canContinue); show(this.contMission.el, !!mission);
+    setText(this.cont.line, saved ? savedLine(saved) : 'Where you left off'); if (mission) setText(this.contMission.line, missionLine(mission));
+    setText(this.campaign.line, previous || older ? 'Or bring back the one you replaced' : 'A war for every town on the map'); setText(this.mission.line, fresh ? 'Quick to try: one battle, about ten minutes' : 'One battle, about ten minutes');
+    // Whoever has something to go on with gets one strong button. Somebody new gets two of the same weight.
+    const strong = fresh ? [this.campaign, this.mission] : [canContinue ? this.cont : this.contMission]; for (const e of this.entries) setClass(e.el, 'is-strong', strong.includes(e));
+    this.pages.campaign.open({ canContinue, previous, older, seed, level, size, air, cheats }); this.pages.mission.open({ mission, choices }); this.air = !!(saved && saved.air); this.ask(false);
     if (!this.map.firstChild) this.map.innerHTML = titleMap(7);
-    show(this.el, true); (canContinue ? this.cont : this.start).focus({ preventScroll: true });
+    show(this.el, true); this.page = 'main'; this.turn(page);
   }
-  fast(state) { if (this.isOpen) this.volume.set(state); }
+  // The arrows go from line to line and along a line, Escape goes back. Tab and Enter do what they always do. True when the key was ours.
+  // held: the key is still down from the last page, and Enter must not press Start there as well.
+  key(code, target, held = false) {
+    if (code === 'Enter' && held) return true;
+    if (code === 'Escape') { if (this.page !== 'main') this.turn('main'); return true; }
+    const rows = this.rows(), y = rows.findIndex(r => r.list.includes(target)), go = DIRECTION[code];
+    if (code === 'Enter' && y < 0 && target !== this.back) { this.first().click(); return true; }
+    if (!go || (go[0] && target === this.seed)) return false; // in the text field the cursor moves
+    if (y < 0) { (go[1] < 0 ? rows[rows.length - 1] : rows[0]).at().focus(); return true; }
+    if (go[1]) { rows[(y + go[1] + rows.length) % rows.length].at().focus(); return true; }
+    const r = rows[y], i = r.list.indexOf(target) + go[0]; if (r.list[i]) { r.list[i].focus(); if (r.go) r.go(i); } return true;
+  }
+  rows() {
+    const to = this.pages[this.page], foot = row(...this.volume.steps, this.edgeBox); foot.at = () => this.volume.steps.find(b => b.getAttribute('aria-checked') === 'true') || this.volume.steps[0];
+    return [...(to ? [row(this.back), ...to.rows()] : this.entries.filter(e => !e.el.hasAttribute('hidden')).map(e => row(e.el))), foot];
+  }
+  fast(state) { if (this.isOpen) { this.volume.set(state); this.pages.help.fast(state); } }
   close() { show(this.el, false); }
   get isOpen() { return !this.el.hasAttribute('hidden'); }
 }

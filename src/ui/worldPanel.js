@@ -6,6 +6,7 @@ import { MAX_GROUP_SQUADS } from '../core/constants.js';
 import { squadStrength } from '../world/roster.js';
 import { MOST_DIGGERS } from '../world/rules.js';
 import { SHELLING } from '../world/guns.js';
+import { AIR, isDrone, flying, closed, known, cover, patriots, stale, canStrike, skies } from '../world/air.js';
 import { h, setText, setClass, setAttr, setStyle, setHtml, setEnabled, show, onPress, KeyedList } from './dom.js';
 import { icon, unitIcon } from './icons.js';
 import { tip } from './tooltip.js';
@@ -23,6 +24,7 @@ export const groupStrength = g => (g.squads.length ? g.squads.reduce((n, s) => n
 export const groupWounded = g => g.squads.reduce((n, s) => n + rosterCounts(s).wounded, 0);
 const lateFor = (world, g) => world.incoming(g.id).reduce((n, t) => n + t.squads.length, 0);
 const stamp = view => [...chosenIds(view)].join();
+const ODDS = `${Math.round(AIR.stop * 10)} in 10`, troops = list => list.filter(g => !isDrone(g)); // a drone takes nobody on and holds no town
 // Why the other batteries in range keep silent.
 const idleText = ({ rest, empty, busy }) => (rest + empty + busy ? ` ready${rest ? `, ${rest} resting` : ''}${empty ? `, ${empty} without shells` : ''}${busy ? `, ${busy} busy` : ''}` : '');
 
@@ -54,11 +56,12 @@ export class TerritoryCard {
     // Facts as labels. What they mean is in the text under the mouse.
     this.ownerMark = h('span.owner'); this.owner = h('span'); this.ownerTag = h('span.tag', null, this.ownerMark, this.owner);
     this.income = tip(h('span.tag'), () => ({ title: 'Income', text: to().supplied || to().owner !== 'blue' ? `${plural(to().income, 'point')} an hour for whoever holds it.` : `${plural(to().income, 'point')} an hour when connected. Half of it while cut off from the capital.` }));
-    this.landIcon = h('span'); this.landText = h('span'); this.landTag = tip(h('span.tag.land', null, this.landIcon, this.landText), () => { const l = LANDING[this.landing()]; return l ? { title: l.name, text: l.text } : ''; });
+    this.landIcon = h('span'); this.landText = h('span'); this.landTag = tip(h('span.tag.land', null, this.landIcon, this.landText), () => { const l = LANDING[this.landing()], left = this.runway(); return left ? { title: 'Runway closed', text: `Nothing lands or is raised here, and nothing flies from here, for ${shortHours(left)}.` } : l ? { title: l.name, text: l.text } : ''; });
     this.cut = tip(h('span.tag.warn', { text: 'Cut off' }), 'No road through your own ground leads to the capital. Half the income, no supply, no new squads.');
     this.gunText = h('span'); this.gunTag = tip(h('span.tag', null, h('span', { html: unitIcon('battery') }), this.gunText), () => this.gunTip());
+    this.patText = h('span'); this.patTag = tip(h('span.tag', { hidden: '' }, h('span', { html: unitIcon('patriot') }), this.patText), () => this.patriotTip());
     this.shelled = tip(h('span.tag.bad', { text: 'Under shellfire' }), 'Enemy guns are firing at this town. Men are hit, the rest is shaken for some hours, and defenses may suffer.');
-    this.tags = h('div.tags', null, this.ownerTag, this.income, this.landTag, this.gunTag, this.cut, this.shelled);
+    this.tags = h('div.tags', null, this.ownerTag, this.income, this.landTag, this.gunTag, this.patTag, this.cut, this.shelled);
     // Who stands here, and who is on his way.
     this.hereHead = h('h3', { text: 'Task forces here' }); this.here = h('ul.stacks'); this.empty = h('p.fine.warn', { text: 'Nobody defends this town.' });
     const adds = shiftClicks(this.here);
@@ -86,13 +89,18 @@ export class TerritoryCard {
       const c = this.every; if (!c) return ''; if (this.short) return { title: 'Bombard with everything', text: `${plural(c.many, 'battery', 'batteries')} could fire together, at ${this.each} points each.`, note: `${this.short}.`, tone: 'warn' };
       return { title: 'Bombard with everything', text: `${plural(c.guns.length, 'battery', 'batteries')} fire together for ${c.hours} hours. The more guns, the more men are hit, up to four in five, and the sooner the defenses suffer. The others are shaken for six hours.${c.guns.length < c.many ? ` The points are not enough for all ${c.many}.` : ''}`, note: `${num(c.cost)} points and a load of shells from every battery. Afterwards all of them rest for six hours, so little is left for an attack right after it.` };
     });
-    this.fires = h('div.works', null, this.bomb, this.bombAll, this.fireMeter, this.fireText);
+    this.fires = h('div.works.fires', null, this.bomb, this.bombAll, this.fireMeter, this.fireText);
+    // Cruise missiles, only in an air war. Two buttons that never move, and one line that says what the drones know.
+    this.aims = [['guns', 'Guns', unitIcon('battery'), 'Destroys one battery, the dearest one we know of. If it has driven off, the missile hits a field.'], ['runway', 'Runway', icon('airfield'), `Closes the runway for ${AIR.closed} hours: no planes, no jets, no helicopters, no drones from there.`]].map(([aim, name, sign, text]) => {
+      const a = { aim, name, can: null, word: h('span') }; a.el = tip(onPress(h('button.quiet.aim', { 'data-aim': aim }, h('span', { html: sign }), a.word), () => act.worldCommand({ type: 'strike', territoryId: this.shownId, aim }), () => ctx.say(`${a.can.reason}.`)), () => ({ title: aim === 'guns' ? 'Missile at the guns' : 'Missile at the runway', text, note: [a.can.reason && `${a.can.reason}.`, this.coverText()].filter(Boolean).join(' '), tone: 'warn' })); return a;
+    });
+    this.skyText = h('p.fine'); this.missile = h('div.works.missile', { hidden: '' }, h('div.missile-row', null, h('span', { text: 'Missile' }), ...this.aims.map(a => a.el), this.shotCost = tip(h('span.cost'), () => { const { wait } = this.aims[0].can || {}; return { title: `${AIR.price} points, ${shortHours(AIR.flight)} in the air`, text: wait ? `The next launch site is ready in ${shortHours(wait)}.` : 'Every launch site fires once in 12 hours.' }; })), this.skyText);
     this.fight = onPress(h('button.primary', { text: 'Go to the battle' }), () => act.focusBattle(this.shownId));
     this.raise = tip(onPress(h('button.primary', { text: 'Raise troops' }), () => this.raiseHere()), () => { const near = this.nearest(); return { title: 'Raise troops', key: 'B', text: this.landing() ? 'Opens the Forces screen, with this town as the place where they come in.' : `Nothing lands here. ${near ? `They come in at ${near.name}${this.guest() ? ', and go on by truck' : ', the nearest place where it does'}.` : 'You need the capital, an airfield or a port.'}` }; });
     this.zoom = tip(onPress(h('button.quiet', { text: 'Zoom in' }), () => act.focusTerritory(this.shownId)), 'Look at the ground. Double click the town to go all the way in.');
     this.el = h('section.panel.territory', { 'aria-label': 'Territory', hidden: '' },
       h('header.panel-head', null, this.kindIcon, this.name, this.capital), // first what can be pressed, each in its own place, then the lists that grow and shrink
-      h('div.card-row', null, h('span.slot', null, this.fight, this.zoom), h('span.slot', null, this.raise)), this.works, this.fires, this.tags, // the labels under them: one more of those would push the buttons down
+      h('div.card-row', null, h('span.slot', null, this.fight, this.zoom), h('span.slot', null, this.raise)), this.works, this.fires, this.missile, this.tags, // the labels under them: one more of those would push the buttons down
       this.hereHead, this.here, this.empty, this.comeHead, this.come, this.enemyHead, this.noReport, this.enemy);
   }
   territory() { return this.state && this.state.world.territories.find(t => t.id === this.shownId); }
@@ -106,19 +114,47 @@ export class TerritoryCard {
   }
   // A counter like those on the map: the colour with the number of squads in it, what it is made of, and a sign only for what is wrong.
   fillTile(row, g) {
-    const { world } = this.state, s = groupStrength(g), late = lateFor(world, g), feed = supplyState(world, g), low = feed.tone || (feed.shells && feed.shells.tone) || '', on = this.chosen.has(g.id); row.g = g;
+    const { world } = this.state, s = groupStrength(g), late = lateFor(world, g), feed = supplyState(world, g), low = isDrone(g) ? '' : feed.tone || (feed.shells && feed.shells.tone) || '', on = this.chosen.has(g.id); row.g = g;
     setChip(row.count, g); setText(row.count, g.squads.length); setText(row.name, shortName(g)); setText(row.more, late ? `+${late}` : ''); fillMix(row.strip, g.squads, { places: 5 });
     show(row.drill, !!g.training); show(row.soft, !stopsTanks(g) && g.squads.some(q => !UNIT_TYPES[q.type].offMap)); show(row.low, !!low); setClass(row.low, 'bad', low === 'bad'); // guns alone stop nobody anyway
     show(row.barBox, s < 0.98); setStyle(row.bar, 'width', pct(s)); setAttr(row.bar, 'data-tone', s > 0.65 ? 'good' : s > 0.35 ? 'warn' : 'bad');
     setClass(row.btn, 'is-on', on); setAttr(row.btn, 'aria-pressed', on ? 'true' : 'false'); setAttr(row.btn, 'aria-label', `${g.name}, ${plural(g.squads.length, 'squad')}`);
   }
   tileTip(g) {
+    if (isDrone(g)) return { title: g.name, text: `${groupWhere(this.state.world, g)}.` };
     const { world } = this.state, s = groupStrength(g), hurt = groupWounded(g), late = lateFor(world, g), feed = supplyState(world, g);
     return { title: g.name, text: `${mixText(g.squads)}. ${feed.text}.${feed.shells ? ` ${feed.shells.text}.` : ''}${g.training ? ` Training, ${shortHours(g.training.left)} left.` : ''}${late ? ` ${plural(late, 'squad')} on the way.` : ''}`, note: [s < 0.98 && `Strength ${pct(s)}${hurt ? `, ${hurt} wounded` : ''}.`, !stopsTanks(g) && 'Nothing here stops a tank.'].filter(Boolean).join(' '), tone: 'warn' };
   }
+  // ---------- the air war
+  // Hours until the runway here opens, as far as we know. 0 when it is open.
+  runway() { const { world } = this.state, t = this.territory(); return !world.air || !t.owner ? 0 : t.owner === 'blue' ? closed(world, t.id) : (known(world, 'blue', t.id) || { closed: 0 }).closed; }
+  coverText() {
+    const { world } = this.state, t = this.territory(), l = patriots(world, 'blue').filter(p => { const q = world.territory(p.id); return Math.hypot(q.x - t.x, q.y - t.y) <= AIR.ring; }).map(p => `${placeName(world, p.id)}${p.age >= 1 ? ` (${shortHours(p.age)} ago)` : ''}`);
+    return !l.length ? '' : l.length > 1 ? `The Patriots at ${listText(l)} cover this town. Each stops ${ODDS}.` : `The Patriot at ${l[0]} covers this town. It stops ${ODDS}.`;
+  }
+  patriotTip() {
+    const { world } = this.state, l = [...new Set(cover(world, this.shownId, 'blue').map(p => placeName(world, p.territoryId)))]; if (this.territory().owner !== 'blue') return { title: 'Patriot', text: this.coverText() };
+    return l.length ? { title: 'Patriot', text: `${l.length > 1 ? `The Patriots at ${listText(l)} cover` : `The Patriot at ${l[0]} covers`} this town. ${l.length > 1 ? 'Each' : 'It'} stops ${ODDS} missiles and shoots at drones.` } : { title: 'No Patriot', text: 'Nothing stops a missile for this town. A Patriot that stands within 28 km would.' };
+  }
+  // What the drones have found, in one line.
+  skyLine(t) {
+    const { world } = this.state, shot = skies(world).missiles.find(m => m.side === 'blue' && m.to === t.id && !m.end), k = known(world, 'blue', t.id); if (shot) return `Missile, ${shortHours(shot.left)}`;
+    if (!k || (k.age === null && k.wait === null)) { const f = ownGroups(world).filter(isDrone).map(g => flying(world, g)).find(f => { const to = f && world.territory(f.to); return to && Math.hypot(to.x - t.x, to.y - t.y) <= AIR.sight; }); return f ? `Drone on its way, ${shortHours(f.left)}` : stale(world, t.id) ? 'Seen too long ago, look again' : 'No drone has looked here'; }
+    if (k.age === null) return `Drone overhead, finds the guns in ${shortHours(k.wait)}`;
+    const pats = k.guns.filter(q => q.type === 'patriot').length, guns = k.guns.length - pats; return `${[guns && plural(guns, 'battery', 'batteries'), pats && plural(pats, 'Patriot')].filter(Boolean).join(', ') || 'No guns found'}, seen ${k.age < 0.15 ? 'now' : `${shortHours(k.age)} ago`}`;
+  }
+  // Every town he holds has the row, whatever is known of it, and what stands above it keeps its height meanwhile.
+  fillAir(t) {
+    const { world } = this.state, air = !!world.air, red = air && t.owner === 'red'; setClass(this.el, 'in-air', air); show(this.missile, red); show(this.patTag, air && (red ? !!this.coverText() : t.owner === 'blue')); setClass(this.landTag, 'warn', this.runway() > 0); setClass(this.fires, 'is-steady', red); if (!air) return;
+    const ours = t.owner === 'blue', safe = ours && cover(world, t.id, 'blue').length > 0, left = this.runway(); setText(this.patText, ours && !safe ? 'No Patriot' : 'Patriot'); setClass(this.patTag, 'dim', ours && !safe); setClass(this.patTag, 'bad', red);
+    if (left) setText(this.landText, `Runway closed, ${shortHours(left)}`); if (!red) return;
+    setClass(this.fires, 'is-many', this.cover().length > SHELLING.most); setText(this.skyText, this.skyLine(t));
+    for (const a of this.aims) { a.can = canStrike(world, t.id, a.aim); setEnabled(a.el, a.can.ok); setText(a.word, a.aim === 'guns' && a.can.n ? `Guns ${a.can.n}` : a.name); }
+    const { wait } = this.aims[0].can; setText(this.shotCost, wait ? `in ${shortHours(wait)}` : `${AIR.price}, ${shortHours(AIR.flight)}`);
+  }
   mine() { const w = this.state.world; return ownGroups(w).filter(g => g.territoryId === this.shownId && (!g.move || w.isWaiting(g))); }
   // The task force in a town where nothing lands, when there is room in it: fresh squads drive on to it.
-  guest() { return this.landing() ? null : this.mine().find(g => g.squads.length < MAX_GROUP_SQUADS) || null; }
+  guest() { return this.landing() ? null : troops(this.mine()).find(g => g.squads.length < MAX_GROUP_SQUADS) || null; }
   nearest() { const w = this.state.world, way = q => (w.route('blue', q.id, this.shownId) || { hours: 99 }).hours; return w.landingSites('blue').map(q => ({ q, h: way(q) })).sort((a, b) => a.h - b.h).map(e => e.q)[0] || null; }
   raiseHere() { const g = this.guest(); this.ctx.raise(this.shownId, g ? { groupId: g.id } : {}); }
   // null when the works can be raised, 'engineers' when only they are missing, else the reason.
@@ -142,7 +178,7 @@ export class TerritoryCard {
     return `${plural(n, 'engineer team')} at work, ${left(0)} left. ${n >= MOST_DIGGERS ? 'More would not help' : left(1) === left(0) ? `Up to ${MOST_DIGGERS} teams help` : `One more makes it ${left(1)}, and up to ${MOST_DIGGERS} help`}.`;
   }
   // The Forces screen opens with an engineer team picked already, for the task force that stands here when it has room.
-  wantEngineers() { const g = this.mine().find(o => o.squads.length < MAX_GROUP_SQUADS); this.ctx.want = ['engineer']; this.ctx.raise(this.shownId, g ? { groupId: g.id } : {}); }
+  wantEngineers() { const g = troops(this.mine()).find(o => o.squads.length < MAX_GROUP_SQUADS); this.ctx.want = ['engineer']; this.ctx.raise(this.shownId, g ? { groupId: g.id } : {}); }
   works0(t) { return t.works || { level: 0, job: null, seen: 0 }; }
   known(t) { return t.owner === 'blue' ? this.works0(t).level : this.works0(t).seen || 0; }
   // Marching here, flying in here, or driving to somebody here.
@@ -162,17 +198,17 @@ export class TerritoryCard {
     const by = t.capture && t.capture.side, falling = by === 'red' && ours, taking = by === 'blue' ? `, taking it: ${pct(t.capture.progress)}` : falling ? `, being taken: ${pct(t.capture.progress)}` : '';
     setAttr(this.ownerMark, 'data-owner', own); setText(this.owner, OWNER[own] + taking); setClass(this.ownerTag, 'bad', falling); setText(this.income, `+${cut ? Math.floor(t.income / 2) : t.income} an hour`); show(this.cut, cut);
     show(this.landTag, !!how && how !== 'base'); if (how) { setHtml(this.landIcon, icon(LANDING[how].icon)); setText(this.landText, LANDING[how].name); }
-    const guns = this.cover().length; setText(this.gunText, guns ? plural(guns, 'battery', 'batteries') : 'No guns'); setClass(this.gunTag, 'dim', !guns); const shells = side => (world.shellings || []).find(s => s.territoryId === t.id && s.side === side); show(this.shelled, ours && !!shells('red'));
-    const here = this.mine(), coming = this.comers(world, t), fighting = hasBattle(t); this.hereRows.sync(here, g => g.id); show(this.here, here.length > 0); show(this.hereHead, here.length > 0); show(this.empty, ours && !here.length && !fighting);
+    const guns = this.cover().length; setText(this.gunText, guns ? plural(guns, 'battery', 'batteries') : 'No guns'); setClass(this.gunTag, 'dim', !guns); show(this.gunTag, !(world.air && own === 'red' && !guns)); const shells = side => (world.shellings || []).find(s => s.territoryId === t.id && s.side === side); show(this.shelled, ours && !!shells('red'));
+    const here = this.mine(), coming = this.comers(world, t), fighting = hasBattle(t); this.hereRows.sync(here, g => g.id); show(this.here, here.length > 0); show(this.hereHead, here.length > 0); show(this.empty, ours && !troops(here).length && !fighting);
     const joint = world.joint ? world.joint(t.id, 'blue') : null; this.comeRows.sync(coming, c => c.id); show(this.come, coming.length > 0); show(this.comeHead, coming.length > 0); setText(this.comeHead, joint ? `${plural(joint.groupIds.length, 'task force')}, together in ${shortHours(joint.hours)}` : 'On the way');
     // digging
-    const w = this.works0(t), lvl = this.known(t), next = WORKS[w.level + 1], why = ours ? this.digBlock(t) : ''; show(this.works, ours || lvl > 0); setAttr(this.steps, 'data-n', lvl); show(this.worksMeter, ours && !!w.job); show(this.dig, ours && !w.job && !!next);
+    const w = this.works0(t), lvl = this.known(t), next = WORKS[w.level + 1], why = ours ? this.digBlock(t) : ''; show(this.works, ours || lvl > 0 || (!!world.air && own === 'red')); setAttr(this.steps, 'data-n', lvl); show(this.worksMeter, ours && !!w.job); show(this.dig, ours && !w.job && !!next);
     if (ours && w.job) { const left = world.worksLeft(t.id); setText(this.worksText, Number.isFinite(left) ? `${WORKS[w.job.level].name}, ${shortHours(left)} left` : 'Waiting for engineers'); setClass(this.worksText, 'warn', !Number.isFinite(left)); setStyle(this.worksBar, 'width', pct(1 - w.job.left / w.job.total)); }
-    else { setText(this.worksText, lvl ? WORKS[lvl].name : 'None yet'); setClass(this.worksText, 'warn', false); }
+    else { setText(this.worksText, lvl ? WORKS[lvl].name : ours ? 'None yet' : 'None seen'); setClass(this.worksText, 'warn', false); }
     if (next) { setText(this.digName, why === 'engineers' ? 'Upgrade defenses: needs engineers' : 'Upgrade defenses'); setText(this.digCost, why === 'engineers' ? '' : `${next.cost}, ${shortHours(this.digHours(t, next))}`); setEnabled(this.dig, !why || why === 'engineers'); }
     // the enemy
     const reports = world.enemyReports.filter(r => r.territoryId === t.id).sort((a, b) => a.age - b.age); this.reports.sync(reports, r => r.id); show(this.enemyHead, reports.length > 0); show(this.noReport, !reports.length && !ours);
-    const salvo = shells('blue'), can = this.can = world.canBombard(t.id, 'blue'), target = !ours && !fighting && (own === 'red' || reports.length > 0); show(this.fires, target); show(this.bomb, !salvo); show(this.fireMeter, !!salvo);
+    const salvo = shells('blue'), can = this.can = world.canBombard(t.id, 'blue'), target = !ours && (!fighting || (!!world.air && own === 'red')) && (own === 'red' || reports.length > 0); show(this.fires, target); show(this.bomb, !salvo); show(this.fireMeter, !!salvo);
     // As many as the points allow. When they allow no more than the usual three the button stays, and says what is missing.
     const every = this.every = target && !salvo && can.many > SHELLING.most ? world.canBombard(t.id, 'blue', true) : null; show(this.bombAll, !!every);
     if (every) {
@@ -183,7 +219,7 @@ export class TerritoryCard {
       const from = l => listText([...new Set(l)].map(q => placeName(world, q))); setText(this.bombCost, can.guns.length ? `${can.cost}, ${plural(can.shells, 'load')}, ${can.hours} h` : ''); setEnabled(this.bomb, can.ok); if (salvo) setStyle(this.fireBar, 'width', pct(1 - salvo.left / salvo.total));
       setText(this.fireText, salvo ? `${plural(salvo.guns, 'battery', 'batteries')} at ${from(salvo.from)} firing, ${shortHours(salvo.left)} left` : can.guns.length ? `${plural(can.many, 'battery', 'batteries')} at ${from(can.places)}${idleText(can.idle)}` : can.reason);
     }
-    show(this.fight, fighting); show(this.zoom, !fighting); show(this.raise, ours);
+    this.fillAir(t); show(this.fight, fighting); show(this.zoom, !fighting); show(this.raise, ours);
   }
 }
 
@@ -210,16 +246,16 @@ export class GroupList {
     row.late.append(row.lateIcon, row.lateText); row.count = h('span.group-count', null, row.late, row.have);
     row.tick = tip(onPress(h('button.force-tick', null, row.chip), () => this.add(row.g)), () => ({ title: this.chosen.has(row.g.id) ? 'Let go of this one' : 'Choose this one as well', key: 'Shift click', text: 'Task forces that get the same target arrive together.' }));
     row.btn = onPress(h('button.group', null, h('span.group-name', null, row.front, row.name), row.count, row.where, row.strip, h('span.bar-slot', null, row.barBox = h('span.bar', null, row.bar))), e => { if (this.adds(e)) { this.add(row.g); return; } if (row.g.t) { this.landing(row.g); return; } if (e.detail > 0) this.ctx.pickedAt = performance.now(); this.ctx.adding = null; selectGroup(this.ctx, this.state.view, row.g); });
-    tip(row.btn, () => (row.g.t ? { title: row.g.name, text: `${mixText(row.g.squads)}. ${row.g.note}.`, note: 'Click to see where it lands.' } : { title: row.g.name, text: `${mixText(row.g.squads)}. ${groupWhere(this.state.world, row.g)}. Strength ${pct(groupStrength(row.g))}. ${row.feed.text}.${row.feed.shells ? ` ${row.feed.shells.text}.` : ''}`, note: 'Click to select, double click to go there, Shift click to choose several.' }));
+    tip(row.btn, () => (isDrone(row.g) && !row.g.t ? { title: row.g.name, text: `${groupWhere(this.state.world, row.g)}.`, note: 'Click to select, then right click a town to send it there.' } : row.g.t ? { title: row.g.name, text: `${mixText(row.g.squads)}. ${row.g.note}.`, note: 'Click to see where it lands.' } : { title: row.g.name, text: `${mixText(row.g.squads)}. ${groupWhere(this.state.world, row.g)}. Strength ${pct(groupStrength(row.g))}. ${row.feed.text}.${row.feed.shells ? ` ${row.feed.shells.text}.` : ''}`, note: 'Click to select, double click to go there, Shift click to choose several.' }));
     row.el = h('li', null, row.tick, row.btn); return row;
   }
   fill(row, g) {
     const { world } = this.state, on = this.chosen.has(g.id), road = g.t ? [] : world.incoming(g.id).filter(t => t.squads.length).sort((a, b) => b.left - a.left), late = road.flatMap(t => t.squads); row.g = g; setText(row.front, g.name.slice(0, -shortName(g).length)); setText(row.name, shortName(g)); setChip(row.chip, g); // the head of the panel says "Task forces" already
-    setText(row.have, `${g.squads.length}/${MAX_GROUP_SQUADS}`); show(row.late, late.length > 0); if (late.length) { setHtml(row.lateIcon, carrierIcon(road[0])); setText(row.lateText, `+${late.length}, ${transportText(world, road[0]).when}`); }
+    setText(row.have, isDrone(g) ? '' : `${g.squads.length}/${MAX_GROUP_SQUADS}`); show(row.late, late.length > 0); if (late.length) { setHtml(row.lateIcon, carrierIcon(road[0])); setText(row.lateText, `+${late.length}, ${transportText(world, road[0]).when}`); }
     fillMix(row.strip, g.t ? [] : g.squads, { late: g.t ? g.squads : late }); setClass(row.el, 'is-coming', !!g.t);  setClass(row.el, 'is-chosen', on); setAttr(row.tick, 'aria-pressed', on ? 'true' : 'false'); setAttr(row.tick, 'aria-label', `Choose ${g.name} as well`);
     if (g.t) { setHtml(row.whereIcon, carrierIcon(g.t)); show(row.whereIcon, true); setText(row.whereText, g.note); show(row.low, false); show(row.barBox, false); setClass(row.where, 'warn', false); setClass(row.where, 'plan', false); return; }
     const s = groupStrength(g), wait = waitOf(world, g);
-    setHtml(row.whereIcon, wait ? icon('hourglass') : ''); show(row.whereIcon, !!wait); setText(row.whereText, `${groupWhere(world, g, true)}${g.training ? `, training, ${shortHours(g.training.left)}` : ''}`); row.feed = supplyState(world, g); const low = row.feed.tone || (row.feed.shells && row.feed.shells.tone) || ''; show(row.low, !!low); setClass(row.low, 'bad', low === 'bad'); setClass(row.where, 'warn', !!g.inBattle); setClass(row.where, 'plan', !!wait);
+    setHtml(row.whereIcon, wait ? icon('hourglass') : ''); show(row.whereIcon, !!wait); setText(row.whereText, `${groupWhere(world, g, true)}${g.training ? `, training, ${shortHours(g.training.left)}` : ''}`); row.feed = supplyState(world, g); const low = isDrone(g) ? '' : row.feed.tone || (row.feed.shells && row.feed.shells.tone) || ''; show(row.low, !!low); setClass(row.low, 'bad', low === 'bad'); setClass(row.where, 'warn', !!g.inBattle || (isDrone(g) && closed(world, g.territoryId) > 0)); setClass(row.where, 'plan', !!wait);
     show(row.barBox, s < 0.98); setStyle(row.bar, 'width', pct(s)); setAttr(row.bar, 'data-tone', s > 0.65 ? 'good' : s > 0.35 ? 'warn' : 'bad');
   }
   slow(state) {
@@ -233,6 +269,7 @@ export class GroupList {
 const haltable = g => (!!g.move && !g.retreating) || marchesOn(g);
 
 // ---------- right, one task force ----------
+const DOWN = 'It is on the ground already. Right click a town to send it there.';
 export class GroupCard {
   constructor(ctx) {
     this.ctx = ctx; this.state = null; this.shownId = null; this.openSquad = null; this.splitting = false; this.picked = new Set();
@@ -253,6 +290,8 @@ export class GroupCard {
     }, (row, o) => setText(row.el, shortName(o)));
     this.add = tip(onPress(h('button.primary', { text: 'Add squads' }), () => ctx.raise(null, { groupId: this.shownId }), () => ctx.say(`${this.addBlock(this.group())}.`)), () => { const g = this.group(), why = g && this.addBlock(g); return { title: 'Add squads', key: 'B', text: 'Opens the Forces screen for this task force. New squads come to it wherever it is.', note: why ? `${why}.` : '', tone: 'warn' }; });
     this.halt = tip(onPress(h('button.quiet', { text: 'Halt' }), () => ctx.actions.worldCommand({ type: 'halt', groupId: this.shownId })), () => { const g = this.group(); return g && marchesOn(g) ? 'Stay here once the ground is taken.' : 'Stop the march.'; });
+    // A drone needs no squads, no training and no shells. All there is to do is to call it home, and a town on the map sends it out.
+    this.call = tip(onPress(h('button.quiet', { text: 'Call home' }), () => ctx.actions.worldCommand({ type: 'halt', groupId: this.shownId }), () => ctx.say(DOWN)), () => { const g = this.group(); return g && g.post ? 'It flies back to its airfield at once.' : { title: 'Call home', text: DOWN }; });
     this.refill = new PriceButton(ctx, 'Refill', 'refill', refillState); this.train = new PriceButton(ctx, 'Train', 'train', trainState); this.drillBar = h('i'); this.drill = h('span.bar', { hidden: '' }, this.drillBar); this.train.el.append(this.drill);
     this.split = onPress(h('button.quiet', { text: 'Split' }), () => this.pressSplit(), () => ctx.say(`${this.splitBlock() || 'Tick the squads that leave, and leave at least one behind'}.`));
     tip(this.split, () => ({ title: 'Split', text: this.splitting ? 'Tick the squads that leave, then confirm.' : 'Move some squads into a new task force.', note: this.splitBlock() || '', tone: 'warn' }));
@@ -260,9 +299,9 @@ export class GroupCard {
     this.auto = toggle('Refill by itself', () => { const g = this.group(); ctx.actions.worldCommand({ type: 'auto', groupId: g.id, on: !g.autoRefill }); }); tip(this.auto.el, { title: 'Refill by itself', text: AUTO }); this.allKits = new KitRow(ctx, true);
     this.list = h('ul.roster'); this.rows = new KeyedList(this.list, s => this.make(s), (row, s) => this.fill(row, s));
     this.el = h('section.panel.group-card', { 'aria-label': 'Task force', hidden: '' },
-      h('header.panel-head', null, this.chip, h('h2', null, h('span.prefix', { text: 'Task Force ' }), this.name), this.size, this.back), this.where, // Halt, Train and Cancel never stand there together, so they share a place
-      h('div.card-row', null, this.add, this.refill.el, h('span.slot', null, this.train.el, this.halt, this.unsplit), h('span.slot', null, this.split)),
-      h('div.tags.slim', null, this.strength.el, this.supply.el, this.shells.el, this.wounded.el), this.stops, h('div.force-tools', null, this.auto.el, this.allKits.el), this.list, this.joint, this.come, this.joinRow);
+      h('header.panel-head', null, this.chip, h('h2', null, this.prefix = h('span.prefix', { text: 'Task Force ' }), this.name), this.size, this.back), this.where, // Halt, Train and Cancel never stand there together, so they share a place
+      this.buttons = h('div.card-row', null, this.add, this.refill.el, h('span.slot', null, this.train.el, this.halt, this.unsplit), h('span.slot', null, this.split)), this.droneRow = h('div.card-row', { hidden: '' }, this.call),
+      this.facts = h('div.tags.slim', null, this.strength.el, this.supply.el, this.shells.el, this.wounded.el), this.stops, this.tools = h('div.force-tools', null, this.auto.el, this.allKits.el), this.list, this.joint, this.come, this.joinRow);
     this.el.addEventListener('click', e => this.secondClick(e), true);
   }
   // The card takes the place of the list after one click, so the second half of a double click lands here. It means
@@ -317,7 +356,7 @@ export class GroupCard {
   fillMore(more, sq) {
     const { world } = this.state, g = this.group(), still = o => !o.inBattle && (!o.move || world.isWaiting(o)); more.menList.sync(sq.soldiers, s => s.id);
     // Other task forces standing on the same ground can take the squad.
-    const near = ownGroups(world).filter(o => o !== g && o.territoryId === g.territoryId && still(o)), free = still(g);
+    const near = troops(ownGroups(world)).filter(o => o !== g && o.territoryId === g.territoryId && still(o)), free = still(g);
     const key = free ? near.map(o => `${o.id}:${o.name}:${o.squads.length}`).join() + (g.squads.length > 1 ? '+' : '') : 'no';
     if (more.sendKey !== key) {
       more.sendKey = key; const { actions } = this.ctx, chips = [];
@@ -333,6 +372,8 @@ export class GroupCard {
     this.state = state; const id = idOf(state.view.selectedGroup) ?? [...chosenIds(state.view)][0] ?? null;
     if (id !== this.shownId) { this.shownId = id; this.openSquad = null; this.splitting = false; this.picked.clear(); }
     const g = this.group(); show(this.el, !!g); if (!g) return;
+    const lone = isDrone(g); show(this.prefix, !lone); show(this.droneRow, lone); for (const part of [this.buttons, this.facts, this.tools, this.list]) show(part, !lone);
+    if (lone) { for (const part of [this.stops, this.joint, this.come, this.joinRow]) show(part, false); setText(this.name, g.name); setChip(this.chip, g); setText(this.size, ''); setText(this.where, `${groupWhere(state.world, g)}.`); setEnabled(this.call, !!g.post); return; }
     const { world } = state, strength = groupStrength(g), wounded = groupWounded(g), joint = jointOf(world, g), free = !g.inBattle && (!g.move || world.isWaiting(g));
     if (this.splitBlock()) { this.splitting = false; this.picked.clear(); }
     for (const p of this.picked) if (!g.squads.some(s => s.id === p)) this.picked.delete(p);
@@ -343,7 +384,7 @@ export class GroupCard {
     const feed = this.feed = supplyState(world, g), put = (o, text, tone, name = text) => { show(o.el, !!text); setText(o.text, text); setAttr(o.el, 'aria-label', name || null); setClass(o.el, 'warn', tone === 'warn'); setClass(o.el, 'bad', tone === 'bad'); };
     put(this.strength, pct(strength), strength < 0.5 ? 'warn' : '', `Strength ${pct(strength)}`); put(this.wounded, wounded ? `${wounded} wounded` : ''); put(this.supply, cap(feed.text.replace(/^Supply /, '')), feed.tone, feed.text); put(this.shells, feed.shells ? feed.shells.text.replace(/^Shells (\d+) of /, '$1/') : '', feed.shells ? feed.shells.tone : '', feed.shells ? feed.shells.text : '');
     const lorry = convoyFor(world, g.id), cargo = [...world.incoming(g.id), ...(lorry ? [lorry] : [])]; this.comeRows.sync(cargo, t => t.id); show(this.come, cargo.length > 0);
-    const partners = free ? ownGroups(world).filter(o => o !== g && o.territoryId === g.territoryId && !o.inBattle && (!o.move || world.isWaiting(o)) && o.squads.length + g.squads.length <= MAX_GROUP_SQUADS) : [];
+    const partners = free ? troops(ownGroups(world)).filter(o => o !== g && o.territoryId === g.territoryId && !o.inBattle && (!o.move || world.isWaiting(o)) && o.squads.length + g.squads.length <= MAX_GROUP_SQUADS) : [];
     show(this.joinRow, partners.length > 0); this.joins.sync(partners, o => o.id);
     const halt = haltable(g); show(this.unsplit, this.splitting); show(this.halt, halt && !this.splitting); show(this.train.el, !halt && !this.splitting && (free || !!g.training)); show(this.split, free); setEnabled(this.add, !this.addBlock(g)); this.refill.set(world, g); this.train.set(world, g); this.auto.set(!!g.autoRefill); this.allKits.set(world, g);
     setEnabled(this.split, !this.splitBlock() && !(this.splitting && (!this.picked.size || this.picked.size >= g.squads.length)));

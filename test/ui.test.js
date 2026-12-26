@@ -291,7 +291,7 @@ test('title screen: seeds, words as seeds, continue', () => {
   const s = setup(); s.state.started = false; s.ui.showTitle({ canContinue: true, seed: 77 }); s.frame(); assert.ok(shown(s.root.querySelector('.title'))); assert.ok(!shown(s.root.querySelector('.hud')));
   s.ui.title.seed.value = 'Ardennes'; s.root.querySelector('form').dispatch('submit'); const [, seed] = s.last('newGame'); assert.equal(typeof seed, 'number'); assert.equal(seed, parseSeed('ardennes ')); assert.ok(seed > 0); assert.equal(parseSeed('4711'), 4711); assert.ok(parseSeed('') > 0);
   s.state.started = true; s.frame(); assert.ok(shown(s.root.querySelector('.hud')));
-  s.state.started = false; s.ui.showTitle({ canContinue: true, seed: 77 }); press(byText(s.root, 'Continue campaign')); s.frame(); assert.ok(s.ui.title.isOpen, 'a save that does not open keeps the title up'); press(byText(s.root, 'Continue campaign')); s.state.started = true; s.frame(); assert.ok(!s.ui.title.isOpen);
+  s.state.started = false; s.ui.showTitle({ canContinue: true, seed: 77 }); press(s.ui.title.cont.el); s.frame(); assert.ok(s.ui.title.isOpen, 'a save that does not open keeps the title up'); press(s.ui.title.cont.el); s.state.started = true; s.frame(); assert.ok(!s.ui.title.isOpen);
   assert.ok(!/NaN|undefined/.test(titleMap(3)));
 });
 test('end screen leads to a new campaign', () => {

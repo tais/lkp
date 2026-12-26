@@ -487,7 +487,7 @@ battle.airThreat(side) -> null | text                 // 'Their air defence is s
 
 ## Round four: the battle picture and sound (`src/render/battleView.js`, `aircraft.js`, `src/audio/`)
 
-- `view.groups`: the world's list of task forces (`world.groups`), so that squad plates and brackets carry `groupColor()` of the task force a squad belongs to (`squad.groupId`). Without it plates are blue as before.
+- `view.groups`: the world's list of task forces (`world.groups`), so that squad plates carry `groupColor()` of the task force a squad belongs to (`squad.groupId`). Without it plates are blue as before.
 - `BattleView.pick()` can return `{ kind:'plan', id: index }` while squads are being placed: the cross of an opening fire call in `sides.blue.planned`. A click on it takes it back: `{ type:'unplan', index }`.
   The cross says so itself while `view.mouse` is on it.
 - Everything else draws itself from the battle: helicopters, jets, crashes, rocket salvoes, planned fire, all of `sides.blue.zones`, our field works while squads are being placed, enemy works once somebody has seen them.
@@ -583,8 +583,7 @@ Written by the conductor, for the builder of the interface most of all.
 - In `rules.js`: `fields(squad)` goes onto a battlefield, `fights(squad)` can also take ground there. Trucks do the first and not the second.
 
 ## Round five: the picture and the sound (`src/render/`, `src/audio/`)
-- Small plates: with more than ten teams on our side (`BattleView.crowd`) and the field at less than 5.5 px a metre, a plate is the number in the name of a team in the colour of its task force. Neighbours share one, six at most (`BattleView.stack`, `[{ ids:[squad...], x, y, w, h }]`).
-  Every number is a `squad` entry in `hits`, so clicks, boxes and `drawColumns` work as before. The full plate comes with `view.hoverSquad`, or when one team alone is chosen. Nearer by only teams that crowd one house get small ones.
+- Plates of our squads: see round thirteen. `BattleView.crowd` (more than ten teams on our side) makes the lines of their orders thinner.
 - On larger maps the limits between signs and men scale with the map: `BattleView.far` = 256 / map width, at least 0.6.
 - `src/render/supplies.js` (no canvas needed to load it): `fillingNow(battle, side) -> [{ squad, truck, share }]` from `squad.filling` and `squad.fillAt`, `loadsOf(squad)` from `squad.stores.left`, class `Supplies` (boxes, lines, rings, the reach of a truck). `FILL_TIME` and `FILL_REACH` repeat the
   numbers of `tactical/stores.js`, a test compares them.
@@ -652,9 +651,10 @@ Written by the conductor, for the builder of the interface most of all.
 - `ai.js`: `runTruck()` moves a supply truck for two reasons only, `behind()` says how many metres an air defence vehicle is too far forward. An attacker who ran twice rests before he is sent in again.
 
 ## Round six, addition: who is winning, and the report in numbers
-- `src/ui/odds.js`: `odds(battle) -> { share, ours, theirs, mine, his, total, men, vehicles, key, text }`. It uses only what our side can know: `battle.strengthLeft('blue')`, `sides.blue.saw`,
+- `src/ui/odds.js`: `odds(battle, told) -> { share, ours, theirs, mine, his, total, men, vehicles, key, text }`. It uses only what our side can know: `battle.strengthLeft('blue')`, `sides.blue.saw`,
   `spec.reported`, the objectives and the clock. Never `sides.red`. The weights come from 300 battles between the two commanders, checked on 480 others: "Winning" was won 86 to 90% of the time, "Losing" 12 to 26%.
 - `sides.blue.saw = { men, vehicles, worth, arrived }`: what our men saw fall, and how often fresh enemies came. `spec.reported`: enemy strength against ours by our own reports, 1 when nobody knows. Neither changes how a battle plays out.
+- `told` is how strong he is before anything was seen, `spec.reported` when it is left out. In a mission the top bar gives `chosen(mission)`: what the player chose himself.
 - `battleMood()` uses the words of `odds()`, so tabs and bar never disagree. Our nerve is in the Situation dialog. Below 35 the bar says "Our men waver".
 - `squadReport(battle, result, change)` in `format.js` feeds the squad tiles of the debrief. `change.promotions` has every promoted man, `change.promoted` the number. Texts and moments never name a man: names are behind a tile.
 
@@ -682,3 +682,55 @@ Written by the conductor, for the builder of the interface most of all.
 - A losing team stays in its place: leaving early cost battles (tried and measured). `fallBack()`: a forward team whose place is gone goes to the next one, under smoke when it has it. A vehicle keeps to the place it helps for 40 s, or until it is safe or lost.
 - `canSpare()` and `callOff()`: a counter-attack leaves a garrison in every other place that is enough for the enemies near it, and is broken off when one of them really loses men or ground. With nothing left everybody goes in at once (`allTogether()`). The enemy uses the same code. On Easy he skips the garrisons and does not look again.
 - Enemy plates in `foes.js` never lie under the bar along the top: `place()` starts below any cover as wide as the screen.
+
+## The air war (round ten, `src/world/air.js`, `src/render/skyLayer.js`)
+- `createWorld(seed, { level, size, air: true })`. Without `air` there is no `world.air`, no unit, no dice and no field in the save: `test/airoff.test.js` compares whole worlds with numbers taken before the first change. `mendAir()` drops what makes no sense in a save. An old save has no air war and stays without it.
+```
+world.air = { missiles: [{ id, side, from, to, aim:'guns'|'runway', squadId|null (it had left before the shot), at, eta, met, shots:[{ from, hit }], end:null|'down'|'hit'|'empty', endAt, seen }],
+              ready: { townId: hour }, closed: { townId: hour }, seen: { side: { townId: { since, at, guns:[{ squadId, type }], closed, busy, stood:{ squadId: hour }, last } } },
+              fired: { side: { townId: hour } }, warned: { what: hour } }
+group.post = { to, x, y, at, shotAt, told } | null        // a drone: the group itself stays at its base (move is null), and this is where the aircraft goes
+```
+- Nothing moves tick by tick: where a drone or a missile is follows from the clock. All numbers are in `AIR`. The dice are thrown in `stepAir()` and nowhere else.
+- Units with `airWar` (`uav`, `patriot`) can only be raised when there is a `world.air`. A drone is alone in its task force: `droneRule()` and `apart()` say no to everything else, and one base keeps one drone.
+- Commands: `move` and `halt` for a drone, and `{ type:'strike', territoryId, aim } -> { ok, id, cost, hours, from }`.
+- Questions: `canStrike(world, id, aim, side) -> { ok, reason, cost, hours, from, n, wait }` (`wait`: hours until a launch site is ready), `known(world, side, id) -> null | { guns, runway, busy, closed, age, wait }`, `stale(world, id)` for a town where our last look is too old, `flying(world, group) -> null | { to, x, y, over, left }`, `closed(world, id)` in hours,
+  `cover(world, id, side)` for the Patriots that can fire there, `coverKnown(world, id, side)` for those of the other side as far as `side` knows, `patriots(world, side) -> [{ id, age }]` for all of these, `sees(world, side, point)`, `isDrone(o)`, `hasPatriot(o)`.
+- **`skies(world)` is all the screen may draw from**: `{ missiles, drones, runways, patriots }`, without what we cannot see. The aim of an enemy missile is null in it, and the end of a missile nobody saw is `'unseen'`.
+- Event `air`: `{ text, what:'sent'|'drone'|'missile'|'down'|'hit'|'closed'|'empty'|'shot'|'lost'|'ground', territoryId, side, tone, unit?, quiet? }`. `side` is whose drone or missile it is, `unit` the kind of battery that was hit, `quiet` is for the radio alone. `game.tellAir()` holds the words back while a Patriot's missile is still flying on the map (`undecided()`).
+- `airWar(world, side, mind, s?)` in `strategicAI.js` plays it for either side, without dice. `mind.air` is an allowance for missiles and not a second purse: income times `terms.air`, 220 at most. It returns true while he saves up for something. `readMap()` leaves task forces with a Patriot out of `mine`, so he never sends one into a fight.
+- `skyLayer.js` keeps its picture for each world outside the save: `drawSkyUnder()` before the counters, `drawSkyOver()` after them. `layer.wings` is where our aircraft can be clicked. `view.pace` is hours of the world in a second, `view.still` stops everything.
+- `v.selectedTerritory` follows a chosen drone to the town it looks at when a town card is open, because the row Missile is on it. `pickForce()` opens none for a drone.
+- `supportWhy(battle, kind, world)` names the closed runway when that is why nothing flies. The battle itself does not know. Squads with `given` came free at the start and are not for sale.
+- `newGame(seed, level, size, air)`, `showTitle({ air })`, `settings.air`, and `summary().air` for the line under Continue.
+
+## The main menu (`src/ui/screens.js`, `src/ui/titlePages.js`)
+- `TitleScreen(ctx, edge, { start, resume, mission, resumeMission })` has the first page (`entries`) and `pages.campaign`, `pages.mission`, `pages.help`. `turn(page)` goes to one of them or to `'main'`. A page has `el`, `first` (what Enter presses) and `rows()` (for the arrow keys). `Choice` is a row of buttons of which one is on.
+- `ui.showTitle({ canContinue, saved, previous, seed, level, size, air, cheats, mission, choices, page })`, and `game.showTitle(page)` fills all of that from the shelf. `page` opens a page at once.
+- `newGame(seed, level, size, air, cheats)`. `settings.cheats` is the last choice, false at first. Without cheats `game.cheats.off` is true, in the save as well: no button, and `cheat()` refuses. A save without that word keeps its button.
+- `newCampaign()` leads from the end of a war to the page of a new one.
+- The help on the title and in the menu of the game are the same lists, `howTo()` and `keyList(parts)` in `menu.js`. Lines that are only about the air war get `.air-only`, lines about the campaign `.war-only`, and `.no-air` and `.no-war` on the menu hide them.
+- `ui.key()` gives every key to the title while it is open: `title.key(code, target, held)`.
+- `guardTwice(window, screen)` (`src/ui/twice.js`) stops the second press of a double click when `screen()` gives another word than at the first one, and every press from before the new page was drawn. It gives a function that wants the time of every frame. `ui.page()` is that word: a new full screen page has to be in it.
+- `showTitle({ previous, older })`: the last campaign that was replaced (`PREVIOUS_KEY`) and the longest of those before it (`OLDER_KEY`). `undoNewGame(older)` brings one back, and `Shelf.replace()` decides who stays.
+- `Shelf.open(key)` reads a save to go on with, `newer(key)` says that another tab has written since, `finish(key)` drops a save unless that is so. `game.save()` is false when it did not write for that reason.
+- `goalWords(battle)` in `format.js` gives the goal in two short lines, for the deploy bar and the flags.
+- `howTo()` has a section for the battle and one with `.war-only` for the campaign. `HelpPage.open(air)` hides what is only about the air war.
+
+## Single missions (`src/world/mission.js`, `src/save.js`, `src/game.js`)
+- A mission is a `World` with `world.mission = { place, role, size, troops, enemy, light, seed, at }`, `at` is the town. In a campaign there is no `mission`. It holds one town with its battle in `world.battles`, the task forces that fight, and the guns behind them. `world.step()` is never called, so nothing else happens in it.
+- `MISSION` has the choices, `DEFAULT_MISSION` the usual one, `missionOptions(any)` makes a full set out of whatever it gets. `missionForces(options) -> { blue: [types], red: [types] }` is pure and quick: these very squads take the field. `createMission({ ...options, seed }) -> World`. The same choices and seed give the same mission.
+- The side with more squads fills the field (10, 16 or 20). The other one is cut to size, so that the enemy is worth 0.7, 1 or 1.35 of ours in points, see `ODDS`. Both have the same batteries and jets. Now and then the defender has dug in.
+- Game: `newMission(options)` (a `seed` is allowed in there), `continueMission()`, `game.mission` (null in a campaign). The player leads from the start, there is no card. `showTitle()` of the interface gets `mission` (`missionSummary()` of the save: the choices, `name`, `begun`, `minutes`, and `over` and `won` when only its debrief waits), `choices` (what he chose last), and `page: 'mission'` when he asked for another one.
+- Its save has a slot of its own, `MISSION_KEY`, in the same shape as a campaign. The slot goes when the debrief is closed. The slots of the campaign are never written.
+- `camera.hold({ x, y, w, h })` keeps the view on that field and the countryside around it, `hold(null)` lets go. So the mode is `'battle'` all the time, and `'region'` only while the battle resolves itself.
+- `ui.showDebrief({ ..., change: null, mission })`: without `change` nothing about the campaign is shown. `onClose(how)` gets `'again'`, `'another'` or `'title'`.
+- `spec.minutes` is true in a mission: `battleHour()` then counts real minutes, for the light and for the clock beside the radio lines.
+- `node tools/missions.mjs` measures whether missions are fair.
+
+## Our own people on the field (round thirteen, `src/render/ours.js`, `rims.js`)
+- `BattleView.ours` (class `Ours`). `lines(ctx, view)` draws every line round our own in one go: after the men, trees, roofs and smoke, and at night after the tint. `view` null (the replay): nobody is chosen. Three `EdgeBank`s in `banks`: `CALM`, `OVER` (under the mouse), `SELECTED`.
+- `EdgeBank(light, color, edge, hair)`: `hair` is a second colour, 0.8 px outside the line. Every `RimBank` lets go of its oldest pictures above 16 MB, but never of what the last two frames used.
+- `labels(ctx, view)` draws the plates, `replay(ctx, sample)` those of the replay (up to ten squads by name, more of them by number). `plates(ctx, list)` lays them out: squads whose plates would lie on each other share one, six at most, up to three with their signs. `BattleView.stack` is `[{ ids: [squad...], x, y, w, h }]`.
+- Every squad is a `squad` entry in `hits` with its small plate, and a second one for its name when that is shown. The small plate never moves for the mouse or for a choice, or the mouse would lose it.
+- `spot()`: what a plate hangs over, the box of the squad or the man in the middle of one that is spread out. `rooms()`: where our own are, man by man, for `reserve()`. `home()`: a plate that stepped aside goes back after 2 s of free room. `MARK`: the colours of trouble.
