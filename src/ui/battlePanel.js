@@ -1,5 +1,5 @@
 // What a battle needs beside the rail: the order bar, the panel about what you have selected, and the two dialogs on the sector and on help.
-import { ORDERS, SUPPORT, UNIT_TYPES } from '../data/units.js';
+import { ORDERS, ORDER_COLORS, SUPPORT, UNIT_TYPES } from '../data/units.js';
 import { groupColor } from '../core/constants.js';
 import { menOf, forceOf, tileState } from './rail.js';
 import { Details, Gauges, onWheels } from './details.js';
@@ -27,6 +27,7 @@ const HOLD_SECONDS = 25; // how long the attacker must hold every objective
 const TAKING = 'It goes to whoever has at least twice as many men inside. Men with their heads down do not count, so pin them first and then walk in. A crewed vehicle counts as two men.';
 const SUPPORT_ICON = { smoke: 'screen' }; // the others have a sign of their own name
 
+const dotOf = type => { const el = h('i.order-dot', { 'aria-hidden': 'true' }); setStyle(el, '--order', ORDER_COLORS[type]); return el; }; // the colour of an order, as on the field
 const gunsOf = p => Math.max(1, p.n || 1);
 // Who fires what: the batteries, aircraft and drones of a side are its tubes, see Battle.battery().
 const many = kind => ({ gunship: 'pairs of helicopters', airstrike: 'jets' }[kind] || 'batteries');
@@ -57,11 +58,12 @@ export class OrderBar {
     this.actions = actions; this.say = say; this.state = null; const noSquad = () => 'Select a squad first'; this.goLeft = 0; this.any = this.deploying = false; this.deployInfo = '';
     const here = 'Press twice to do it where they stand. Drag to choose which way they face.', orderNote = { defend: here, ambush: here };
     this.orders = Object.keys(ORDERS).map(type => {
-      const o = ORDERS[type], el = this.key(type, o.name, o.key, () => actions.order(type), noSquad);
+      const o = ORDERS[type], el = this.key(type, o.name, o.key, () => actions.order(type), noSquad); el.append(dotOf(type));
       tip(el, () => ({ title: o.name, key: o.key, text: o.desc, note: this.any ? `${orderNote[type] || ''} Hold Shift to queue it after the current order.${this.deploying ? ' It starts when you press Begin.' : ''}`.trim() : 'Select a squad first.', tone: this.any ? '' : 'warn' }));
       return { type, el };
     });
     this.stop = tip(this.key('stop', 'Stop', KEYS.stop, () => actions.cancel(), noSquad), () => ({ title: 'Stop', key: KEYS.stop, text: 'Drop the current order and everything queued.' }));
+    this.stop.append(dotOf('hold'));
     this.hold = tip(this.key('code', 'Hold', KEYS.hold.replace('Shift ', '⇧'), () => actions.toggleGoCode()), () => ({ title: 'Hold for go-code', key: KEYS.hold, text: 'While this is on, new orders wait until you press Go. Use it to start several squads at once.' }));
     this.goCount = h('span.go-count');
     this.go = tip(onPress(h('button.key.go', null, h('span.key-hot', { text: KEYS.go }), h('span.key-icon', { html: icon('go') }), h('span.key-label', null, h('span', { text: 'Go' }), this.goCount)), () => actions.go(), () => this.say(this.deploying ? 'Press Begin first. Then Go starts the squads that wait for it.' : 'No squad is waiting for the go-code.')),
@@ -247,7 +249,7 @@ export class Strip {
     this.actions = actions; this.sq = null; this.details = new Details(); this.gauges = new Gauges();
     this.sign = h('span.sel-sign'); this.name = tip(onPress(h('button.sel-name'), () => this.sq && actions.focusSquad(this.sq.id)), () => ({ title: this.sq ? `${this.sq.name}, ${UNIT_TYPES[this.sq.type].name.toLowerCase()}` : '', text: 'Click to go there.' }));
     this.xp = tip(h('span.xp', null, h('b'), h('b'), h('b'), h('b')), () => `${this.skill}.`);
-    this.lineIcon = h('span.sel-icon'); this.gone = h('b.sel-lost'); this.line = h('span'); this.doing = tip(h('div.sel-line', null, this.lineIcon, h('span.sel-text', null, this.gone, this.line)), () => `${this.gone.textContent}${this.line.textContent}.`); // first what it has lost, then what it does
+    this.lineIcon = h('span.sel-icon'); this.gone = h('b.sel-lost'); this.line = h('span'); this.dot = dotOf('hold'); this.doing = tip(h('div.sel-line', null, this.dot, this.lineIcon, h('span.sel-text', null, this.gone, this.line)), () => `${this.gone.textContent}${this.line.textContent}.`); // first what it has lost, then what it does
     this.floor = tip(onPress(h('button.sel-floor'), () => this.sq && actions.setFloor(this.sq.id, !!this.sq.keepDown)), () => ({ title: this.sq && this.sq.keepDown ? 'Use every floor' : 'Stay on the ground floor', key: KEYS.floor, text: this.sq && this.sq.keepDown ? 'They spread over the house again: better view and better shots.' : 'Everybody comes down to the doors. Quicker to leave, safer when the roof is shelled.' }));
     this.one = h('div.sel-one', null, h('div.sel-who', null, h('div.sel-head', null, this.sign, this.name, this.xp, this.floor), this.doing, this.gauges.el), this.details.el);
     this.many = h('div.sel-many', { hidden: '' }); this.sum = h('span.sel-sum'); this.signs = h('span.sel-signs'); this.many.append(this.sum, this.signs); const adds = shiftClicks(this.signs);
@@ -264,7 +266,7 @@ export class Strip {
     if (!sq) return;
     const men = menOf(b, sq), xp = men.length ? men.reduce((n, s) => n + s.xp, 0) / men.length : 0, line = squadLine(sq), g = forceOf(state.world, sq.groupId), gone = lostRide(b, sq);
     this.skill = xpWord(xp); setAttr(this.xp, 'data-n', xpPips(xp)); setHtml(this.sign, unitIcon(sq.type, !!gone)); setStyle(this.sign, '--force', g ? groupColor(g) : '#5d6552'); setText(this.name, sq.name);
-    setHtml(this.lineIcon, icon(line.icon)); setText(this.gone, gone && `${gone}. `); setText(this.line, line.text); setAttr(this.doing, 'data-tone', line.tone);
+    setStyle(this.dot, '--order', ORDER_COLORS[sq.order && sq.order.type] || ORDER_COLORS.hold); setHtml(this.lineIcon, icon(line.icon)); setText(this.gone, gone && `${gone}. `); setText(this.line, line.text); setAttr(this.doing, 'data-tone', line.tone);
     const tall = !onWheels(b, sq) && men.some(s => b.map && typeof b.map.buildingAt === 'function' && floorsHere(b.map, s.x, s.y) > 1); show(this.floor, tall); setHtml(this.floor, SIGNS[sq.keepDown ? 'floors' : 'ground']); setClass(this.floor, 'is-on', !!sq.keepDown); setAttr(this.floor, 'aria-label', sq.keepDown ? 'Use every floor' : 'Stay downstairs');
     this.gauges.slow(b, sq, men); this.details.slow(b, sq, men);
   }

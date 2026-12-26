@@ -209,7 +209,7 @@ Undecided were 0 of 16, 7 of 48 and 2 of 32: both sides kept taking towns from e
 - The bar for placing squads begins with what wins this battle: "Take all three flags in 15 minutes", or "Hold one of the four flags for 20 minutes". The flags in the top bar say it again under the mouse.
 - The menu of the game has one height, so its buttons stand still whichever page is open.
 - **The Forces screen** (`B`, the points, Raise troops, Add squads) lies in the middle of the map and stops the clock. Left the task forces with Refill and Train, in the
-  middle where troops come in and which ones, right the task force you are putting together. Nothing is paid before "Send for them", and then you see them travel.
+  middle where troops come in and which ones, right the task force you are putting together. Nothing is paid before "Send for them". The screen then stays open for the next task force, until you close it. "Reset" takes out what was picked and not sent for.
   Marching has no buttons: click a task force, or several with Shift, and right click a town.
 - Kits are small squares on every squad row and once for the whole task force: filled has it, outlined can be bought with one click, dim is not possible now. Five columns, the same in the head and in every row, and the button is as high as its row.
   Experience is four pips and a bar towards the next one. In training the bar is blue and its end blinks while it creeps up.
@@ -262,7 +262,11 @@ At rest nothing covers the field except the top bar, a narrow rail of tiles on t
 - **What you believe** never moves. It is a pale figure drawn from the side, like the figure on a sign: standing, kneeling or lying, with the weapon he had. It stands where he was last seen, or loosely around the
   place of a report, duller when that place is uncertain, and fades as the news gets old. A noise is a small smudge with a question mark. The age stands beside it, the rest is under the mouse.
 - A shot from somebody unseen shows as a small red flash near the place he was reported, and the first metres of the tracer. It is a hint, not a position.
-- Your own plans are **blue pencil**: slightly wobbly lines. The circle for a call on the guns is as wide as what is going to land, for one battery or for fifteen. Red pencil is only left for warnings such as incoming shells.
+- **Every order has its own colour**, after Close Combat, the same on the field, as a dot in the corner of its button and in the card of the chosen squad: move light blue, move fast purple, sneak ochre, fire orange, smoke white grey, defend deep blue, ambush green, and a quiet pale one for whoever holds.
+  The colour is never the only sign: move is a plain line, fast has small arrow heads along it, sneak is short dashes, fire is a thin line to an aiming mark and smoke one to a small cloud. A chain shows every leg in its own way with a dot between them. The line of the lieutenant's orders is the same.
+- **Which way they look** is one piece of a circle just outside the squad, thick in the middle, with ends that run out and a small arrow outward: whole for a defence, broken for an ambush, thin and pale for a squad that only holds. The soft light on the ground is what a chosen squad can see.
+- **The chosen squads are clear, the rest is calm.** Chosen: thick lines on a dark edge. Under the mouse: halfway. Everybody else: thin and faded, a small arc without an arrow, no arc for who only holds, and for fire and smoke only the first bit of the line and the mark. With a new order in hand the old lines of the chosen step back, and the new one is the clearest thing on the field.
+- The calls on the guns are **blue pencil**: slightly wobbly lines. The circle for a call on the guns is as wide as what is going to land, for one battery or for fifteen. Red pencil is only left for warnings such as incoming shells.
 - Under fire the picture rolls slowly, 8 pixels at most, hardly at all while squads are selected, and not at all with reduced motion.
 - Field works light up in blue pencil with a word beside them while you place your teams, and disappear when the battle begins. His get the same
   in red, one by one, once somebody of yours has seen them: the word for twelve seconds and in every pause, the outline for good.

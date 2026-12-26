@@ -62,7 +62,7 @@ It is made for a computer with a mouse and a screen of 1280 by 720 or larger.
 | World map | March | Drag a task force to a town, or click it and right click the town |
 | | Several at once | Shift click them, on the map or in the list, or Shift drag a box. A right click on a town sends them all, and they arrive together |
 | | Do not wait | On the card of a task force that waits for the others |
-| | Raise and refill troops | `B`, or click your points. Choose a task force or a new one, where they come in, and the units, then Send for them. Planes, ships and trucks bring them |
+| | Raise and refill troops | `B`, or click your points. Choose a task force or a new one, where they come in, and the units, then Send for them. The screen stays open until you close it, and Reset takes out what you picked. Planes, ships and trucks bring them |
 | | Refill, train | On the card of a task force. Refill brings men, treatment, spare parts and lost squads, wherever it stands. Training takes 8 quiet hours and 10 points a squad, and two courses make a normal squad veteran. The bar beside every squad creeps up while it runs, and what they have learned stays when they have to leave |
 | | Kits | The small squares on every squad: filled has it, outlined can be bought with a click |
 | | Upgrade defenses | Click a town of yours where an engineer team stands: sandbags, trenches, strongpoint. The engineers stay until it is done |
@@ -82,6 +82,7 @@ It is made for a computer with a mouse and a screen of 1280 by 720 or larger.
 | | Default order | Right click the ground to move, an enemy or a pale figure to fire at him |
 | | Enemy outside the screen | A red arrow at the edge for four seconds. Click it to go there |
 | | Orders | `Q` move, `W` fast, `E` sneak, `R` fire, `T` smoke, `D` defend, `F` ambush, `X` stop |
+| | Colours of orders | Every order has its own, the dot on its button is the colour of its line and its arc on the field. The squads you selected are drawn thick, the others faded |
 | | Queue orders | Hold Shift |
 | | Go-code | `Shift+G`, give orders, then `G` to start them all together |
 | | Support | `Z` artillery, `C` smoke screen, `V` recon drone, `B` air strike, `A` rockets, `S` attack helicopters. A dot for every battery: full is ready, and with more than eight a bar for the share that is. With `Shift` all of them fire on one spot, and the circle grows with them. A smoke screen is always 40 m, from one battery |

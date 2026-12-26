@@ -489,6 +489,10 @@ button.stat:hover { background: var(--raised); }
 .key[aria-disabled="true"] .key-hot { color: inherit; }
 .key.is-on .key-hot, .key.is-plan .key-hot { color: inherit; }
 .key-icon .ico { width: 1.55rem; height: 1.55rem; }
+/* The colour of an order, the same as its line on the field: one dot in the corner of its key, and one in front of what the chosen squad does. */
+.order-dot { flex: none; width: .45rem; height: .45rem; border-radius: 50%; background: var(--order); box-shadow: 0 0 0 1px rgba(20, 22, 15, .6); }
+.key .order-dot { position: absolute; top: .4rem; right: .4rem; }
+.key[aria-disabled="true"] .order-dot { opacity: .35; }
 .key-label { font-size: .9rem; line-height: 1; letter-spacing: .03em; white-space: nowrap; display: flex; gap: .25rem; max-width: 100%; overflow: hidden; }
 .key.go { width: 4.2rem; }
 .go-count { min-width: .6rem; font-variant-numeric: tabular-nums; }
@@ -1145,10 +1149,12 @@ li.is-chosen, .is-chosen.force-new { background: var(--raised); border-left-colo
 .forces-right footer { flex: none; border-top: 1px solid var(--line); padding: .55rem .8rem .65rem; }
 .route-slot { min-height: 2.9rem; } /* two lines, also before there is a way to tell about */
 .route { font-size: .92rem; }
+.route.good { color: #a3c47f; }
 .pay { display: flex; align-items: baseline; gap: .4rem; }
 .total { font-size: 1.5rem; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .pay .fine { flex: 1; }
 .send-btn { font-size: 1.05rem; padding: .5rem 1rem; align-self: center; }
+.reset-btn { flex: none; align-self: center; }
 .why-not { min-height: 1.2rem; margin-top: .3rem; }
 @media (max-width: 1180px) {
   .forces-card { grid-template-columns: 17rem minmax(0, 1fr) 20rem; }

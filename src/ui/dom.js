@@ -52,7 +52,8 @@ export const isEnabled = el => el.getAttribute('aria-disabled') !== 'true';
 // focus, otherwise the space bar would press it again instead of pausing the game.
 export function onPress(el, fn, onBlocked = null) {
   el.addEventListener('click', e => {
-    if (isEnabled(el)) fn(e); else if (onBlocked) { e.told = true; onBlocked(e); } // told: ui.js does not have to give the reason a second time
+    const works = isEnabled(el); if (works || onBlocked) e.told = true; // told: ui.js does not have to give a reason, also not when this very press makes the button dim
+    if (works) fn(e); else if (onBlocked) onBlocked(e);
     if (e.detail > 0 && el.blur) el.blur();
   });
   return el;

@@ -9,6 +9,7 @@ const HOW_TO = [
   ['In a battle', [
     ['Win', 'Attack: hold every flag for 25 seconds, before the time is up. Defend: keep one. A flag goes to whoever has twice the men there. Lose too many, and your side gives up.'],
     ['Command', 'Click or drag to select squads. Right click to move, or to fire on an enemy.'],
+    ['Colours', 'Every order button shows its own.'],
     ['Pause', 'Press Space. You can still give orders.'],
     ['Pale figures', 'Enemies as last seen. That can be old, or wrong.'],
   ]],

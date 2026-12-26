@@ -1,5 +1,5 @@
 // The battlefield as the player sees it: painted ground, our own people, the enemies in sight right now, and on top
-// of that the shapes of those we saw before or were told about, and the pencil layer with what we plan (blue).
+// of that the shapes of those we saw before or were told about, and what we plan: the orders in colour and the calls on the guns in blue pencil.
 //
 // Rule of this file: outside the replay, enemy squads, soldiers and vehicles are only read through
 // battle.visible.blue. Everything else about the enemy comes from battle.sides.blue.contacts. Aircraft are the exception: the whole field sees them.
@@ -12,7 +12,7 @@ import { SELECTED, groupColor } from '../core/constants.js';
 import { SUPPORT } from '../data/units.js';
 import { WEAPONS } from '../data/weapons.js';
 import { T } from '../data/tiles.js';
-import { pencilLine, pencilCircle, pencilText, pencilArrowHead, seedOf, wobbleAt, RED_PENCIL, BLUE_PENCIL,
+import { pencilLine, pencilCircle, pencilText, seedOf, wobbleAt, RED_PENCIL, BLUE_PENCIL,
   HAND_FONT } from './pencil.js';
 import { SpriteBank, SYMBOLS, strokeSymbol, strikeOut, symbolFor, poseOf, gunOf, variantOf, VEHICLE_SHAPE } from './sprites.js';
 import { Terrain, keepOpening, daylight, battleHour } from './terrain.js';
@@ -23,13 +23,13 @@ import { losTo, stopTo } from '../tactical/height.js';
 import { Supplies } from './supplies.js';
 import { Foes } from './foes.js';
 import { Ours, MARK } from './ours.js';
+import { Routes } from './routes.js';
 import { near as GRAB } from './lastseen.js';
 
 const CAPS = '"DIN Condensed", "Avenir Next Condensed", "Arial Narrow", sans-serif', TEXT = '"Avenir Next", "Segoe UI", system-ui, sans-serif';
 const INK = '#1c1f1a', PAPER = '#e6dfcc', LIGHT = '#e9e6da', AMBER = '#e0a030', SIDE = { blue: '#4d8fd6', red: '#d8452e' };
 const HALO = 'rgba(24,26,20,0.42)';                         // under pencil lines, so they hold on grass and at night
 const reach = kind => (SUPPORT[kind] && SUPPORT[kind].r) || 15, FLIES = new Set(['airstrike', 'gunship']);   // metres a call covers, and which calls an air defence can stop
-const AT_REST = new Set(['defend', 'ambush']);
 const INWARD = { west: [1, 0], east: [-1, 0], north: [0, 1], south: [0, -1] };
 export const gunsOf = p => Math.max(1, p.n || 1); // batteries behind one call
 const spanOf = (kind, n) => reach(kind) * (1 + 0.14 * (Math.min(n, 8) - 1)); // the circle of n batteries on one spot: while you aim, on the plan and on its way
@@ -65,10 +65,10 @@ export class BattleView {
     this.battle = battle; this.spec = battle.spec || {}; this.terrain = null; this.bank = null; this.fx = null; this.xf = null;
     this.motion = new Map(); this.marks = new Map(); this.seen = new Map(); this.labels = new Map(); this.slides = new Map(); this.placed = []; this.hits = [];
     this.simTime = -1; this.since = 0; this.tickLen = 0.1; this.lookIn = 0; this.time = 0; this.disposed = false; this.replayLast = null;
-    this.replaying = false; this.arcs = new Map(); this.widths = new Map(); this.sights = new Map(); this.sky = null;
+    this.replaying = false; this.widths = new Map(); this.sights = new Map(); this.sky = null;
     // The ground as the battle began. This view may be opened much later, and the countryside around it is painted from it too.
     if (battle.map) keepOpening(battle.map);
-    this.stores = new Supplies(battle); this.crowd = false; this.ours = new Ours(this);
+    this.stores = new Supplies(battle); this.crowd = false; this.ours = new Ours(this); this.routes = new Routes(this);
     this.dug = battle.map ? new FieldWorks(battle) : null; this.skies = null; this.colors = new Map(); this.foes = new Foes(this);
   }
   get stack() { return this.ours.stack; }                     // the plates of our squads, each with the squads that share it
@@ -77,8 +77,8 @@ export class BattleView {
   get edgeFoes() { return this.foes.edge; }
   dispose() {
     this.disposed = true; if (this.terrain) this.terrain.dispose();
-    if (this.bank) this.bank.dispose(); if (this.skies) this.skies.dispose(); if (this.dug) this.dug.dispose(); this.foes.dispose(); this.ours.dispose(); this.terrain = this.bank = this.fx = this.skies = null; this.motion.clear(); this.marks.clear(); this.labels.clear(); this.slides.clear();
-    this.seen.clear(); this.arcs.clear(); this.sights.clear(); this.hits = []; this.placed = [];
+    if (this.bank) this.bank.dispose(); if (this.skies) this.skies.dispose(); if (this.dug) this.dug.dispose(); this.foes.dispose(); this.ours.dispose(); this.routes.dispose(); this.terrain = this.bank = this.fx = this.skies = null; this.motion.clear(); this.marks.clear(); this.labels.clear(); this.slides.clear();
+    this.seen.clear(); this.sights.clear(); this.hits = []; this.placed = [];
   }
 
   // Heavy things are made on the first look, so battles nobody watches cost nothing.
@@ -428,131 +428,16 @@ export class BattleView {
     if ('letterSpacing' in ctx) ctx.letterSpacing = '0px'; ctx.restore();
   }
 
-  // ---------- blue pencil: what we intend ----------
-  orders(ctx, view) {
-    const b = this.battle, chosen = view.selected || new Set(), scale = this.xf.scale, plan = b.phase === 'deploy', all = plan || view.planning;
-    for (const q of b.squads || []) {
-      if (q.side !== 'blue' || q.active === false) continue;
-      const strong = chosen.has(q.id) || view.hoverSquad === q.id, legs = [q.order, ...(q.queue || [])].filter(Boolean), calm = strong || !this.brief ? 1 : 0.72; // the lines of twenty teams at once are thinner
-      if (!strong && scale < 0.9) continue;
-      let from = { x: q.x, y: q.y }, first = true; const seed = seedOf(q.id);
-      legs.forEach((o, i) => {
-        const running = !(o.done || o.type === 'hold' || o.type === 'retreat'), a = (strong ? 1 : all ? 0.8 : 0.55) * calm, rests = AT_REST.has(o.type),
-          still = !running || (rests && first && !!q.settled);           // a squad that defends is never done, only settled
-        if (running && still && !strong && !all) this.watch(ctx, q, o, seed);
-        else if (running || (rests && strong)) this.leg(ctx, q, o, from, { a, strong, seed: seed + i * 13, first, still, plan });
-        if (running && !(o.type === 'fire' || o.type === 'smoke')) from = { x: o.x, y: o.y }; first = false;
-      });
-    }
-  }
-  // A team in place shows only which way it looks, or the arcs of a whole platoon would hide the house they are in.
-  // The full arc is there with the mouse on the team, when it is selected, and in a pause.
-  watch(ctx, q, o, seed) {
-    const X = this.X(q.x), Y = this.Y(q.y), r = this.symbols > 0.5 ? { x: X, y: Y, x0: X - 14, x1: X + 14, y0: Y - 10, y1: Y + 10 } : this.box(q),
-      a = this.faceOf(q, q.facing || 0, true, true), c = Math.cos(a), s = Math.sin(a), hw = (r.x1 - r.x0) / 2, hh = (r.y1 - r.y0) / 2,
-      d = Math.min(hw / Math.max(0.01, Math.abs(c)), hh / Math.max(0.01, Math.abs(s))) + 11, x = r.x + c * d, y = r.y + s * d,
-      wing = k => [x - Math.cos(a + k) * 11, y - Math.sin(a + k) * 11];
-    const opt = { color: BLUE_PENCIL, width: 2.3, alpha: 0.72, halo: HALO, wobble: 0.4, dash: o.type === 'ambush' ? [2.5, 4.5] : null };
-    for (const k of [0.8, -0.8]) pencilLine(ctx, [wing(k), [x, y]], { ...opt, seed: seed + k * 10 });
-    this.placed.push([x - 9, y - 9, 18, 18]);
-  }
-  // plan: before the battle, when nothing runs yet, every line is a dashed one.
-  leg(ctx, q, o, from, { a, strong, seed, first, still, plan = false }) {
-    const P = (x, y) => [this.X(x), this.Y(y)], end = P(o.x, o.y), w = strong ? 2.6 : this.brief ? 1.4 : 1.9,
-      opt = { color: BLUE_PENCIL, width: w, alpha: a, seed, halo: HALO }, away = dist(from.x, from.y, o.x, o.y) * this.xf.scale,
-      ang = Math.atan2(end[1] - this.Y(from.y), end[0] - this.X(from.x));
-    if (!still && o.type !== 'fire' && o.type !== 'smoke' && away > 12) {
-      const pts = [P(from.x, from.y), ...(o.path && o.path.length ? o.path.map(p => P(p.x, p.y)) : [end])], last = pts[pts.length - 1],
-        prev = pts[pts.length - 2], ta = Math.atan2(last[1] - prev[1], last[0] - prev[0]);
-      pencilLine(ctx, pts, { ...opt, dash: o.type === 'sneak' ? [3, 6] : first && !plan ? null : [12, 7], arrow: o.type !== 'defend'
-        && o.type !== 'ambush' });
-      if (o.type === 'fast') pencilArrowHead(ctx, last[0] - Math.cos(ta) * 8, last[1] - Math.sin(ta) * 8, ta, opt);
-      if (o.type === 'move' && strong) pencilCircle(ctx, last[0], last[1], 9, { ...opt, width: 1.6 });
-    }
-    if (o.type === 'fire') {
-      const target = o.contactId && (this.contactsNow || []).find(c => c.id === o.contactId), tx = target ? this.X(target.x) : end[0],
-        ty = target ? this.Y(target.y) : end[1], sx = this.X(from.x), sy = this.Y(from.y), aa = Math.atan2(ty - sy, tx - sx),
-        d = Math.hypot(tx - sx, ty - sy), half = clamp(4 * this.xf.scale / Math.max(d, 1), 0.05, 0.3), r = 7;
-      if (d > 14 && strong)
-        for (const k of [-1, 1])
-          pencilLine(ctx, [[sx + Math.cos(aa + half * k) * 12, sy + Math.sin(aa + half * k) * 12],
-            [sx + Math.cos(aa + half * k) * (d - 6), sy + Math.sin(aa + half * k) * (d - 6)]], { ...opt, width: w * 0.72, alpha: a * 0.8,
-            dash: [9, 6] });
-      pencilLine(ctx, [[tx - r, ty - r], [tx + r, ty + r]], opt); pencilLine(ctx, [[tx + r, ty - r], [tx - r, ty + r]], { ...opt, seed: seed + 3 });
-    } else if (o.type === 'smoke') {
-      for (let i = 0; i < 4; i++) {
-        const t = i / 4 * TAU + 0.4;
-        pencilCircle(ctx, end[0] + Math.cos(t) * 8, end[1] + Math.sin(t) * 6, 7, { ...opt, seed: seed + i, from: t - 1.7, to: t + 1.7 });
-      }
-    }
-    else if (AT_REST.has(o.type)) {
-      const at = still ? P(q.x, q.y) : end; this.arc(ctx, at[0], at[1], this.faceOf(q, still ? q.facing || 0 : o.facing ?? ang, still, first),
-        o.type, opt);
-    }
-    if (o.goCode && (q.waiting || !first)) {
-      const px = this.X(from.x) + Math.cos(ang) * 26, py = this.Y(from.y) + Math.sin(ang) * 26;
-      pencilCircle(ctx, px, py, 10, { ...opt, seed: seed + 8, fill: INK, fillAlpha: 0.55 });
-      pencilText(ctx, o.goCode, px, py + 0.5, { color: '#a9cdf0', size: 14, align: 'center', seed: seed + 9, alpha: Math.max(a, 0.75), rot: 0.05 });
-    }
-  }
-  arc(ctx, x, y, face, type, opt) { // the ground a team covers: teeth for a defence, dashes for an ambush
-    const R = clamp(13 * this.xf.scale, 26, 150), dash = type === 'ambush' ? [5, 6] : null, w = opt.width, seed = opt.seed,
-      at = (k, r) => [x + Math.cos(face + k) * r, y + Math.sin(face + k) * r];
-    pencilCircle(ctx, x, y, R, { ...opt, dash, from: face - 0.62, to: face + 0.62 });
-    for (const k of [-0.62, 0.62]) pencilLine(ctx, [at(k, R * 0.55), at(k, R)], { ...opt, width: w * 0.7, dash, seed: seed + 5 });
-    if (type === 'defend') for (const k of [-0.3, 0, 0.3]) pencilLine(ctx, [at(k, R), at(k, R + 6)], { ...opt, width: w * 0.8, seed: seed + 6 });
-  }
-  // Which way the arc of a defending squad points: where the order says while they are on their way, and then where they
-  // really look, which is also what the panel says. It turns there smoothly.
-  faceOf(q, to, still, first) {
-    if (!first) return to; let f = this.arcs.get(q.id);
-    if (!f || !still || this.time - f.at > 0.5) this.arcs.set(q.id, f = { a: to, at: 0 });
-    f.a += angleDiff(f.a, to) * (1 - Math.exp(-this.dt * 5)); f.at = this.time; return f.a;
-  }
-  // What a click would do now: the order in hand, or without one what the right button would (view.cue). For fire the line
-  // shows how far their bullets get, as in the old days.
+  // ---------- what we intend ----------
+  // The routes and the arcs of our squads are in routes.js. The guns, the ground to start on and the field works stay in blue pencil.
+  // What a click would do now: the call on the guns here, the order in hand in routes.js.
   armed(ctx, view) {
     if (!view.mouse) return;
-    const b = this.battle, s = this.xf.scale, sx = view.mouse.sx, sy = view.mouse.sy, mx = (sx - this.xf.ox) / s, my = (sy - this.xf.oy) / s,
-      { aim } = view;
-    if (view.armedSupport) {
-      const all = view.armedAll && b.battery ? b.battery('blue', view.armedSupport).ready : 1, r = spanOf(view.armedSupport, Math.max(1, all)) * s, risk = FLIES.has(view.armedSupport) && b.airThreat && b.airThreat('blue');
-      pencilCircle(ctx, sx, sy, Math.max(r, 8), { color: BLUE_PENCIL, width: 2.4, seed: 71, halo: HALO, fill: true, fillAlpha: 0.12 });
-      this.cross(ctx, sx, sy, 7, BLUE_PENCIL, 72);
-      if (risk) this.mouseNote(ctx, risk.charAt(0).toLowerCase() + risk.slice(1), sx, sy, NOTE_RED); // said before you spend the points
-      return;
-    }
-    const cue = view.armed || aim ? null : view.cue, type = aim ? aim.order : view.armed || (cue && cue.kind);
-    if (!type || !(aim || b.map.inside(mx, my))) return;
-    const team = [...(view.selected || [])].map(id => b.squad(id)).filter(q => q && q.active !== false), mark = cue && cue.contactId
-      ? this.marks.get(cue.contactId) : null;
-    if (type === 'fire') {
-      const at = mark || cue || { x: mx, y: my };
-      for (const q of team) this.sightLine(ctx, q, at.x, at.y, mark ? null : [sx, sy], team.length === 1);
-      return;
-    }
-    // Many teams going to one place are one arrow, as long as nothing has been ordered yet.
-    const from = cue && team.length > 3 ? [{ id: 'all', x: team.reduce((n, q) => n + q.x, 0) / team.length,
-      y: team.reduce((n, q) => n + q.y, 0) / team.length }] : team,
-      to = aim ? [this.X(aim.x), this.Y(aim.y)] : [sx, sy];
-    for (const q of from) {
-      const a = [this.X(q.x), this.Y(q.y)], seed = seedOf(q.id) + 77; if (Math.hypot(a[0] - to[0], a[1] - to[1]) < 24) continue;
-      pencilLine(ctx, [a, to], { color: BLUE_PENCIL, width: cue ? 1.7 : 1.8, alpha: cue ? 0.6 : 0.75, seed, dash: type === 'sneak' ? [3, 6] : [8, 6],
-        arrow: type !== 'smoke' && !aim, halo: HALO });
-    }
-    if (aim) this.arc(ctx, to[0], to[1], aim.facing, aim.order, { color: BLUE_PENCIL, width: 2.6, seed: 78, halo: HALO });
-  }
-  // From the man with the best line to the spot. Blue as far as a bullet gets, red from there. spot: where the note goes, the mouse if there is one.
-  sightLine(ctx, q, x, y, mouse, note) {
-    const l = this.sight(q, x, y); if (!l) return; const m = this.motion.get(l.id) || q, seed = seedOf(q.id) + 77, a = [this.X(m.x), this.Y(m.y)],
-      end = [this.X(x), this.Y(y)],
-      at = [lerp(a[0], end[0], l.reach), lerp(a[1], end[1], l.reach)], d = dist(q.x, q.y, x, y), range = this.reachOf(q);
-    if (l.reach > 0.02) pencilLine(ctx, [a, at], { color: BLUE_PENCIL, width: 2.4, seed, halo: HALO, arrow: l.reach >= 1 });
-    if (l.reach < 1) pencilLine(ctx, [at, end], { color: RED_PENCIL, width: 1.8, alpha: 0.8, seed: seed + 1, dash: [4, 6], halo: HALO });
-    if (!note) return;
-    const text = l.reach < 1 ? 'no clear shot from here'
-      : `${Math.round(d)} m${range && d > range * 1.15 ? ', out of range' : l.blind ? ', hidden from view' : ''}`, [tx, ty] = mouse || end;
-    this.mouseNote(ctx, text, tx, ty, l.reach < 1 ? '#f0a08e' : '#b9d6f2');
+    const b = this.battle, s = this.xf.scale, { sx, sy } = view.mouse; if (!view.armedSupport) { this.routes.hand(ctx, view, (sx - this.xf.ox) / s, (sy - this.xf.oy) / s); return; }
+    const all = view.armedAll && b.battery ? b.battery('blue', view.armedSupport).ready : 1, r = spanOf(view.armedSupport, Math.max(1, all)) * s, risk = FLIES.has(view.armedSupport) && b.airThreat && b.airThreat('blue');
+    pencilCircle(ctx, sx, sy, Math.max(r, 8), { color: BLUE_PENCIL, width: 2.4, seed: 71, halo: HALO, fill: true, fillAlpha: 0.12 });
+    this.cross(ctx, sx, sy, 7, BLUE_PENCIL, 72);
+    if (risk) this.mouseNote(ctx, risk.charAt(0).toLowerCase() + risk.slice(1), sx, sy, NOTE_RED); // said before you spend the points
   }
   mouseNote(ctx, text, tx, ty, color) { // on the side of the mouse where there is room for it
     const len = text.length * 7 + 20, free = x => x > 2 && x + len < this.w - 2 && !this.covers.some(([a, b, p, q]) => x + len > a && x < a + p && ty - 4 > b && ty - 22 < b + q), flip = !free(tx) && free(tx - len);
@@ -795,7 +680,7 @@ export class BattleView {
     if (fx) { ctx.globalAlpha = this.base; fx.draw(ctx, xf, 'glow'); }
     ctx.globalAlpha = this.base; if (this.works.length) this.dug.draw(ctx, this, view); this.placeNames(ctx); this.objectives(ctx, null); ctx.globalAlpha = this.base;
     const mine = (b.sides && b.sides.blue) || {};
-    this.contactsNow = mine.contacts || []; this.foes.claim(this.contactsNow); this.foes.shadows(ctx); this.foes.rings(ctx); this.foes.place(view); ctx.globalAlpha = this.base; this.reserve(ctx, b); if (b.phase === 'deploy') this.expected(ctx, view.expected); this.orders(ctx, view); this.planned(ctx, view); this.support(ctx);
+    this.contactsNow = mine.contacts || []; this.foes.claim(this.contactsNow); this.foes.shadows(ctx); this.foes.rings(ctx); this.foes.place(view); ctx.globalAlpha = this.base; this.reserve(ctx, b); if (b.phase === 'deploy') this.expected(ctx, view.expected); this.routes.draw(ctx, view); this.planned(ctx, view); this.support(ctx);
     drawUpstairs(ctx, xf, this.men); ctx.globalAlpha = this.base;
     this.contacts(ctx, mine.contacts || [], view, b.time || 0, dt); if (this.symbols < 0.5) this.foes.front(ctx); this.foes.plates(ctx, view); ctx.globalAlpha = this.base; if (fx) this.incoming(ctx, fx.warnings || []); this.drones(ctx);
     ctx.globalAlpha = this.base; if (fly) this.pilots(ctx, now); ctx.globalAlpha = this.base; if (this.symbols < 0.5) this.stores.draw(ctx, this); ctx.globalAlpha = this.base; this.ours.labels(ctx, view); if (this.works.length) { ctx.globalAlpha = this.base; this.dug.names(ctx, this, view); }

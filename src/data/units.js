@@ -68,3 +68,6 @@ export const ORDERS = {
   defend: { name: 'Defend', key: 'D', desc: 'Take the best nearby cover and hold.' },
   ambush: { name: 'Ambush', key: 'F', desc: 'Hide and hold fire until they are close.' },
 };
+// One colour for every order, after Close Combat: on the field, as a dot on its button and in the card. Two blues that differ in how light they are. None is the red
+// of the enemy or the yellow of the selection: the ochre is much darker than that yellow, the orange much lighter than that red. hold: also stop, and whoever just stands there.
+export const ORDER_COLORS = { move: '#62c4ff', fast: '#cf74ee', sneak: '#b8a21c', fire: '#ff9040', smoke: '#e2e7ea', defend: '#4f7dfb', ambush: '#35b865', hold: '#a9ac9c' };

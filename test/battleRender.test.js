@@ -460,9 +460,9 @@ test('the name of an objective stays on the screen as long as its ring does', ()
   assert.equal(badge(200).y, 56); assert.equal(badge(500).y, 500 - 240 - 23 - 4); const low = badge(-200); assert.ok(low.y + low.h <= 41, 'and leaves with the ring');
 });
 test('the arc of a defending squad turns to where the squad really looks', () => {
-  const { b, view, run } = watched(), q = b.squads.find(s => s.id === 'blue-rifle'), faces = []; b.squads = [q]; const leg = view.faceOf;
+  const { b, view, run } = watched(), q = b.squads.find(s => s.id === 'blue-rifle'), faces = []; b.squads = [q]; const leg = view.routes.faceOf;
   Object.assign(q, { active: true, facing: 2, queue: [], settled: false, order: { type: 'defend', x: q.x + 20, y: q.y, facing: 0.5, done: false } });
-  view.faceOf = function (...a) { const f = leg.apply(this, a); faces.push(f); return f; };
+  view.routes.faceOf = function (...a) { const f = leg.apply(this, a); faces.push(f); return f; };
   run(3); assert.ok(near0(faces.at(-1) - 0.5), 'as ordered while they are on their way'); q.settled = true; run(1); assert.ok(faces.at(-1) > 0.5 && faces.at(-1) < 1.6, 'smoothly');
   run(40); assert.ok(Math.abs(faces.at(-1) - 2) < 0.01, 'then where they look');
 });

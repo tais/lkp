@@ -39,7 +39,7 @@ const COMES = { base: 'Gathers at', air: 'By plane to', sea: 'By ship to' }, com
 export class ForcesScreen {
   constructor(ctx) {
     this.ctx = ctx; this.state = null; this.world = null; this.asked = null;
-    this.target = null; this.site = null; this.picks = []; // target: the task force they join, null a new one
+    this.target = null; this.site = null; this.sent = ''; this.picks = []; // sent: what went out last, until he picks or chooses something. target: the task force they join, null a new one
     const redo = () => this.slow(this.state);
     // ---- left
     this.fresh = tip(onPress(h('button.force-new', null, h('span', { html: icon('plus') }), h('span', { text: 'New task force' })), () => this.choose(null)), 'Put a new task force together. Up to ten squads.');
@@ -60,7 +60,7 @@ export class ForcesScreen {
     });
     const makeCard = type => {
       const d = UNIT_TYPES[type], [good, line] = UNITS[type] || [d.desc, ''], cost = h('span.cost'), count = h('span.unit-count'), note = h('span.unit-line'), against = h('span.unit-good', { text: good });
-      const el = onPress(h('button.unit-card', null, h('span.squad-icon', { html: unitIcon(type) }), h('span.unit-name', { text: { mg: 'Machine gun', battery: 'Howitzer battery', gunship: 'Attack helicopters' }[type] || tightName(type) }), count, cost, against, note), e => { if (type === 'uav') e.told = true; this.add([type]); }, () => ctx.say(`${this.why([type])}.`));
+      const el = onPress(h('button.unit-card', null, h('span.squad-icon', { html: unitIcon(type) }), h('span.unit-name', { text: { mg: 'Machine gun', battery: 'Howitzer battery', gunship: 'Attack helicopters' }[type] || tightName(type) }), count, cost, against, note), () => this.add([type]), () => ctx.say(`${this.why([type])}.`));
       tip(el, () => { const why = this.why([type]); return { title: d.name, text: d.desc, note: why ? `${why}.` : `${this.price(type)} points. Click to add it.`, tone: why ? 'warn' : '' }; });
       return { type, el, cost, count, note, line, d };
     };
@@ -74,13 +74,14 @@ export class ForcesScreen {
     this.stops = STOPS.map(s => { const mark = h('span'), el = h('span.tag', null, mark, h('span', { text: s.name })), o = { s, el, mark, on: false }; tip(el, () => ({ title: o.on ? `Can stop ${s.name.toLowerCase()}` : `Cannot stop ${s.name.toLowerCase()}`, text: o.on ? s.how : s.without })); return o; });
     this.stopBox = h('div.tags.stops', null, h('span.stat-label', { text: 'Can stop' }), ...this.stops.map(o => o.el));
     this.route = h('p.route'); this.total = h('span.total'); this.purse = h('span.fine'); this.whyText = h('p.fine.why-not', { role: 'status' });
-    this.go = tip(onPress(h('button.primary.send-btn', { text: 'Send for them' }), () => this.send(), () => ctx.say(this.block)), () => ({ title: 'Send for them', key: 'Enter', text: 'Pays for the squads and brings them in. You can follow them on the map.', note: this.block || '', tone: 'warn' }));
+    this.go = tip(onPress(h('button.primary.send-btn', { text: 'Send for them' }), () => this.send(), () => ctx.say(this.block)), () => ({ title: 'Send for them', key: 'Enter', text: 'Pays for the squads and brings them in. This screen stays open for the next task force.', note: this.block || '', tone: 'warn' }));
+    this.undo = tip(onPress(h('button.quiet.reset-btn', { text: 'Reset' }), () => this.reset(), () => ctx.say('Nothing to reset.')), { title: 'Reset', text: 'Takes out everything you picked and have not sent for yet. It costs nothing. Squads that are on their way still come.' });
     this.shut = tip(onPress(h('button.head-btn', { html: icon('close'), 'aria-label': 'Close' }), () => this.close()), { title: 'Close', key: 'Esc', text: 'What you picked stays here until you come back.' });
     this.card = h('section.panel.forces-card', { role: 'dialog', 'aria-label': 'Forces', tabindex: '-1' },
       h('div.forces-left', null, h('header.panel-head', null, h('h2', { text: 'Your task forces' })), this.fresh, this.list),
       h('div.forces-mid', null, h('header.panel-head', null, h('h2', { text: 'Where they come in' })), h('div.forces-scroll', null, this.siteBox, this.noSite, h('div.site-note', null, this.siteNote), h('h3', { text: 'Ready-made' }), h('div.pack-list', { role: 'group', 'aria-label': 'Ready-made' }, ...this.packs.map(p => p.el)), ...sections)),
       h('div.forces-right', null, h('header.panel-head', null, this.chip, this.name, this.size, this.shut), this.where, this.tools, this.places, this.stopBox,
-        h('footer', null, h('div.route-slot', null, this.route), h('div.pay', null, this.total, this.purse, this.go), this.whyText)));
+        h('footer', null, h('div.route-slot', null, this.route), h('div.pay', null, this.total, this.purse, this.undo, this.go), this.whyText)));
     this.el = h('div.forces', { hidden: '' }, this.card);
     this.el.addEventListener('pointerdown', e => { this.pressed = e.target; }); // a click that began on the card and slipped off it closes nothing
     this.el.addEventListener('click', e => { if (e.target === this.el && (!this.pressed || this.pressed === this.el)) this.close(); });
@@ -99,7 +100,7 @@ export class ForcesScreen {
   }
   // Somebody asks for troops: here, for this task force, or just so. ctx.want: units that are needed, asked for by a panel.
   answer(q) {
-    const { world, view } = this.state, want = this.ctx.want; this.ctx.want = null; this.asked = q.n;
+    const { world, view } = this.state, want = this.ctx.want; this.ctx.want = null; this.asked = q.n; this.sent = '';
     if (world !== this.world) { this.world = world; this.picks = []; this.target = this.site = null; }
     const was = this.target, chosen = [...chosenIds(view)], only = chosen.length === 1 && ownGroups(world).find(g => g.id === chosen[0]);
     if (q.groupId) this.target = q.groupId; else if (q.fresh || q.siteId) this.target = null; else if (!this.picks.length) this.target = only && this.room(only.id) > 0 ? only.id : null; // what lies ready from last time stays
@@ -134,7 +135,7 @@ export class ForcesScreen {
   targetName() { const g = this.group(), t = this.incoming(this.target)[0]; return g ? g.name : t && t.newGroup ? t.newGroup.name : 'New task force'; }
   shortTarget() { return shortName({ name: this.targetName() }); }
   choose(id) {
-    this.target = id; this.picks.length = Math.min(this.picks.length, this.room(id)); this.pickSite(id ? null : idOf(this.state.view.selectedTerritory)); this.slow(this.state);
+    this.sent = ''; this.target = id; this.picks.length = Math.min(this.picks.length, this.room(id)); this.pickSite(id ? null : idOf(this.state.view.selectedTerritory)); this.slow(this.state);
   }
 
   // ---------- what to bring ----------
@@ -147,12 +148,16 @@ export class ForcesScreen {
     const no = types.find(u => !world.canLand(this.site, u)); if (no) return UNIT_TYPES[no].air ? `${world.air ? 'Drones and helicopters' : 'Helicopters'} need an airfield or the capital` : 'Too heavy to fly in. Use a port or the capital';
     return types[0] === 'uav' || room >= types.length ? null : room > 0 ? `There is room for ${room} more` : this.target ? `${this.shortTarget()} is full, with ten squads` : 'A task force holds ten squads at most';
   }
-  add(types) { const why = this.why(types); if (why) this.ctx.say(`${why}.`); else { if (types[0] === 'uav') this.target = null; this.picks.push(...types); } this.slow(this.state); } // a drone is always a new task force
+  add(types) { const why = this.why(types); if (why) this.ctx.say(`${why}.`); else { if (types[0] === 'uav') this.target = null; this.sent = ''; this.picks.push(...types); } this.slow(this.state); } // a drone is always a new task force
+  reset() { this.picks = []; this.slow(this.state); }
   drop(i) { this.picks.splice(i, 1); this.slow(this.state); }
   send() {
     this.slow(this.state); if (this.block) { this.ctx.say(this.block); return; }
     const r = this.ctx.actions.worldCommand({ type: 'raise', siteId: this.site, units: [...this.picks], ...(this.target ? { groupId: this.target } : {}) }); if (!r || !r.ok) return;
-    const { world, mode } = this.state, way = comes(world, this.site); if (mode !== 'world') this.ctx.say(`${r.name || this.targetName()}: ${way[0].toLowerCase()}${way.slice(1)}, ${shortHours(r.hours || 0)}.`); /* on the map a note over the town says it */ this.picks = []; this.target = null; this.close();
+    const { world } = this.state, way = comes(world, this.site); this.sent = `Sent. ${way}, ${shortHours(r.hours || 0)}.`;
+    // The screen stays open, on the task force they are for: there they stand, on their way. No note over the screen, it would lie on the
+    // cards he wants next: the line above the price says it. A drone flies alone, so nobody can join it.
+    this.target = this.picks.includes('uav') ? null : this.target || r.newGroupId; this.picks = []; this.slow(this.state); const row = this.rows.rows.get(this.target); if (row && row.el.scrollIntoView) row.el.scrollIntoView({ block: 'nearest' });
   }
   // on: what has the keyboard focus. Escape and B belong to the game.
   key(code, on) {
@@ -208,8 +213,8 @@ export class ForcesScreen {
     for (const o of this.stops) { o.on = types.some(t => o.s.can(UNIT_TYPES[t], t)); setHtml(o.mark, icon(o.on ? 'ready' : 'close')); setClass(o.el, 'dim', !o.on); }
     const ask = this.site ? world.canRaise(this.site, this.picks, this.target) : null, cost = this.picks.reduce((n, u) => n + this.price(u), 0);
     this.block = !this.site ? 'Nothing can land right now.' : !this.picks.length ? 'Pick the units first.' : ask.ok ? null : `${ask.reason}.`;
-    const arrives = this.picks.length && sites.find(q => q.id === this.site); show(this.route, !!arrives); if (arrives) { const on = g && g.territoryId !== this.site; setText(this.route, `${comes(world, this.site)}${on ? `, then by road to ${shortName(g)}` : ''}. ${arrives.how === 'base' && !on ? 'Ready' : 'There'} in ${shortHours(arrives.hours)}.`); }
-    setText(this.total, num(cost)); setClass(this.total, 'warn', cost > points); setText(this.purse, `of ${num(points)} points`); setEnabled(this.go, !this.block); setText(this.whyText, this.picks.length || !this.site ? this.block || '' : ''); setClass(this.whyText, 'warn', !!this.block);
+    const arrives = this.picks.length && sites.find(q => q.id === this.site); show(this.route, !!arrives || !!this.sent); setClass(this.route, 'good', !arrives); if (!arrives) setText(this.route, this.sent); else { const on = g && g.territoryId !== this.site; setText(this.route, `${comes(world, this.site)}${on ? `, then by road to ${shortName(g)}` : ''}. ${arrives.how === 'base' && !on ? 'Ready' : 'There'} in ${shortHours(arrives.hours)}.`); }
+    setText(this.total, num(cost)); setClass(this.total, 'warn', cost > points); setText(this.purse, `of ${num(points)} points`); setEnabled(this.go, !this.block); setEnabled(this.undo, this.picks.length > 0); setText(this.whyText, this.picks.length || !this.site ? this.block || '' : ''); setClass(this.whyText, 'warn', !!this.block);
   }
 }
 const AUTO = 'Whenever this task force stands still, is in supply and there are at least 30 points, it orders whatever is missing.';

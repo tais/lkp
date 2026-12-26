@@ -26,7 +26,8 @@ const { RegionView } = await import('../src/render/regionView.js');
 const { battleStatus } = await import('../src/render/worldView.js');
 const { BattleMap } = await import('../src/tactical/map.js');
 const { T } = await import('../src/data/tiles.js');
-const { UNIT_TYPES } = await import('../src/data/units.js');
+const { UNIT_TYPES, ORDER_COLORS } = await import('../src/data/units.js');
+const { LEVEL } = await import('../src/render/routes.js');
 
 const put = (m, x, y, w, h, t) => { for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) if (m.inside(i, j)) m.tiles[m.idx(i, j)] = t; };
 function land(edit = () => {}, w = 96, h = 64) { const m = new BattleMap(w, h); m.kind = 'farmland'; m.biome = 'temperate'; m.seed = 5; m.objectives = []; m.exits = []; m.features = []; m.zones = {}; edit(m); return m; }
@@ -84,15 +85,15 @@ test('the box of a team is around the men who can still fight', () => {
   const b = battle(), { bv } = picture(b), wide = bv.box(b.squads[0]); b.soldier('a2').state = 'down'; b.soldier('a2').x = 60; b.time += 0.1;
   const { bv: v2 } = picture(b, {}, null, bv, 30), r = v2.box(b.squads[0]); assert.ok(r.x1 < wide.x1 && r.x1 < 300);
 });
-test('a team in place shows a small mark, and its whole arc when asked', () => {
-  const b = battle(), arcs = (view, edit = () => {}) => { const bv = new BattleView(b); let n = 0, w = 0; const A = bv.arc, W = bv.watch; bv.arc = function (...a) { n++; return A.apply(this, a); }; bv.watch = function (...a) { w++; return W.apply(this, a); }; edit(); picture(b, view, null, bv, 1); return [n, w]; };
-  assert.deepEqual(arcs({}), [0, 1]); assert.deepEqual(arcs({ selected: new Set(['A']) }), [1, 0]); assert.deepEqual(arcs({ hoverSquad: 'A' }), [1, 0]); assert.deepEqual(arcs({ planning: true }), [1, 0]);
-  b.phase = 'deploy'; assert.deepEqual(arcs({}), [1, 0]); b.phase = 'live'; b.squads[0].settled = false; assert.deepEqual(arcs({}), [1, 0], 'on their way the plan is drawn');
+test('a team in place shows a small arc, and a large one when asked', () => {
+  const b = battle(), arcs = (view, edit = () => {}) => { const bv = new BattleView(b), R = bv.routes, out = [], A = R.arc, W = R.watch; let w = 0; R.arc = function (...a) { out.push([a[5], a[6].arc]); return A.apply(this, a); }; R.watch = function (...a) { w++; return W.apply(this, a); }; edit(); picture(b, view, null, bv, 1); return [w, ...out.flat()]; };
+  assert.deepEqual(arcs({}), [1, 'defend', LEVEL.rest.arc]); assert.deepEqual(arcs({ selected: new Set(['A']) }), [1, 'defend', LEVEL.chosen.arc]); assert.deepEqual(arcs({ hoverSquad: 'A' }), [1, 'defend', LEVEL.over.arc]); assert.deepEqual(arcs({ planning: true }), [1, 'defend', LEVEL.asked.arc]);
+  b.phase = 'deploy'; assert.deepEqual(arcs({}), [1, 'defend', LEVEL.asked.arc]); b.phase = 'live'; b.squads[0].settled = false; assert.deepEqual(arcs({}), [0, 'defend', LEVEL.rest.arc], 'on their way the plan is drawn');
 });
-test('orders given before the battle are dashed, running ones are not', () => {
-  const b = battle(), blue = '#4d8fd6'; Object.assign(b.squads[0], { settled: false, order: { type: 'move', x: 70, y: 30, done: false } });
-  const long = () => picture(b).c.calls.filter(q => q[0] === 'stroke' && q[2].strokeStyle === blue && q[2].dash.length === 2 && q[2].dash[0] === 12).length;
-  assert.equal(long(), 0); b.phase = 'deploy'; b.sides.blue.zone = { x: 0, y: 0, w: 40, h: 64 }; assert.ok(long() > 0);
+test('a move is one plain line, before the battle as well as in it', () => {
+  const b = battle(), blue = ORDER_COLORS.move; Object.assign(b.squads[0], { settled: false, order: { type: 'move', x: 70, y: 30, done: false } });
+  const lines = () => picture(b).c.calls.filter(q => q[0] === 'stroke' && q[2].strokeStyle === blue).map(q => q[2].dash.length);
+  assert.deepEqual(lines(), [0]); b.phase = 'deploy'; b.sides.blue.zone = { x: 0, y: 0, w: 40, h: 64 }; assert.deepEqual(lines(), [0]);
 });
 test('a click on a shape or close beside it means that report, and further off there is room to move', () => {
   const b = battle(); b.squads = []; b.soldiers = []; b.sides.blue.contacts = [mark('k', 60, 30, 5)]; const at = (bv, x, y) => { const p = bv.pick(x, y); return p && p.id; }, { bv } = picture(b), { shapes } = bv.foes.last.of.get('k');
@@ -104,11 +105,11 @@ test('the cue shows what the right button would do: a line of fire, or a way to 
   const cue = (contactId, x, y) => picture(b, { ...sel, cue: { kind: 'fire', contactId, x, y }, mouse: { sx: x * 10, sy: y * 10 } }).texts;
   assert.ok(cue('k', 60, 30).includes('no clear shot from here')); assert.ok(cue('free', 24, 8).some(t => /^\d+ m$/.test(t)));
   put(b.map, 45, 30, 1, 1, T.GRASS); b.soldier('a1').y = 30; assert.ok(cue('k', 60, 30).some(t => /^\d+ m$/.test(t)), 'one man with a gap in front of him is enough');
-  const blue = '#4d8fd6', dashes = v => picture(b, { ...sel, ...v }).c.calls.filter(q => q[0] === 'stroke' && q[2].strokeStyle === blue && q[2].dash[0] === 8).length;
-  assert.equal(dashes({}), 0); assert.ok(dashes({ cue: { kind: 'move', contactId: null, x: 50, y: 50 } }) > 0); assert.equal(dashes({ cue: { kind: 'move', contactId: null, x: 50, y: 50 }, armed: 'sneak' }), 0, 'an order in hand comes first');
+  const lines = v => picture(b, { ...sel, ...v }).c.calls.filter(q => q[0] === 'stroke' && Object.values(ORDER_COLORS).includes(q[2].strokeStyle)).map(q => q[2].strokeStyle), move = { kind: 'move', contactId: null, x: 50, y: 50 };
+  assert.deepEqual(lines({}), []); assert.deepEqual(lines({ cue: move }), [ORDER_COLORS.move]); assert.deepEqual(lines({ cue: move, armed: 'sneak' }), [ORDER_COLORS.sneak], 'an order in hand comes first');
 });
 test('dragging a direction shows the arc where the team will stand', () => {
-  const b = battle(), bv = new BattleView(b), seen = [], A = bv.arc; bv.arc = function (ctx, x, y, face, type, o) { seen.push([Math.round(x), Math.round(y), face, type]); return A.call(this, ctx, x, y, face, type, o); };
+  const b = battle(), bv = new BattleView(b), seen = [], A = bv.routes.arc; bv.routes.arc = function (ctx, x, y, R, face, type, L) { seen.push([Math.round(x), Math.round(y), face, type]); return A.call(this, ctx, x, y, R, face, type, L); };
   picture(b, { selected: new Set(['A']), armed: 'ambush', aim: { order: 'ambush', x: 50, y: 44, facing: -1.2 } }, null, bv, 1); assert.deepEqual(seen.at(-1), [500, 440, -1.2, 'ambush']);
 });
 test('what we know about a sighting is said with the mouse on it, and otherwise only its age', () => {
