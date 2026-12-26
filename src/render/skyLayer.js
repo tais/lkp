@@ -51,7 +51,7 @@ function advance(world, view, time, zoom) {
   const seen = new Set(); for (const d of sky.drones) {
     seen.add(d.id); const t = town(world, d.to); let r = s.drones.get(d.id); if (!r) s.drones.set(d.id, r = { x: d.x, y: d.y, wide: d.over ? 1 : 0, turn: seedOf(d.id) % 6, h: Math.atan2(t.y - d.y, t.x - d.x) }); if (r.dead) continue;
     Object.assign(r, { id: d.id, side: d.side, to: d.to, over: d.over, left: d.left }); const k = d.over ? ease(3) : ease(8); r.x += (d.x - r.x) * k; r.y += (d.y - r.y) * k; r.wide += ((d.over ? 1 : 0) - r.wide) * ease(1.2); if (d.over) r.turn += dt * TAU / LAP;
-    const h = d.over ? Math.atan2(Math.cos(r.turn) * 0.6, -Math.sin(r.turn)) : Math.atan2(t.y - r.y, t.x - r.x); r.h += Math.atan2(Math.sin(h - r.h), Math.cos(h - r.h)) * ease(2.2); if (gap === 9 || calmMotion()) r.h = h;
+    const h = d.over ? noseOf(r) : Math.atan2(t.y - r.y, t.x - r.x); r.h += Math.atan2(Math.sin(h - r.h), Math.cos(h - r.h)) * ease(2.2); if (gap === 9 || calmMotion()) r.h = h;
   }
   for (const [id, r] of s.drones) if (!seen.has(id) && !r.dead) s.drones.delete(id);
   for (const q of s.shots) if (!q.done && s.clock >= q.at + q.dur) {
@@ -59,8 +59,10 @@ function advance(world, view, time, zoom) {
   }
   s.shots = s.shots.filter(q => s.clock < q.at + q.dur + 2.6); s.booms = s.booms.filter(b => s.clock < b.at + LIFE[b.kind]); return s;
 }
+// His goes round on the other side of the town. The nose points where it is going, on the same side.
+const sideOf = r => r.turn + (r.side === 'red' ? Math.PI : 0), noseOf = r => Math.atan2(Math.cos(sideOf(r)) * 0.55, -Math.sin(sideOf(r)));
 // A drone on its round, in world units: between the counters above the town and what is written below it. With calm motion it stands beside it.
-function placeOf(r, zoom) { const S = signScale(zoom), a = calmMotion() ? (r.side === 'red' ? 2.75 : 0.35) : r.turn + (r.side === 'red' ? Math.PI : 0), near = smooth(2, 20, zoom); return [r.x + Math.cos(a) * lerp(62, 156, near) * S * r.wide / zoom, r.y + (Math.sin(a) * lerp(29, 98, near) + 9 * (1 - near)) * S * r.wide / zoom]; }
+function placeOf(r, zoom) { const S = signScale(zoom), a = calmMotion() ? (r.side === 'red' ? 2.75 : 0.35) : sideOf(r), near = smooth(2, 20, zoom); return [r.x + Math.cos(a) * lerp(62, 156, near) * S * r.wide / zoom, r.y + (Math.sin(a) * lerp(29, 98, near) + 9 * (1 - near)) * S * r.wide / zoom]; }
 
 // ---------- the drawings ----------
 const HULL = [[8.8, 0], [7.8, -1.3], [4.6, -1.5], [-9.6, -0.7], [-9.6, 0.7], [4.6, 1.5], [7.8, 1.3]], WINGS = [[1.9, -1], [1.3, -13.4], [0, -13.4], [-1.2, -1]], VTAIL = [[-6.8, -0.5], [-9.2, -4.6], [-10.6, -4.6], [-9.3, -0.4]];

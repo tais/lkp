@@ -34,6 +34,16 @@ test('the circle of our drone is there only when it is chosen or pointed at', ()
   const { w, ours, over } = sky(); over(ours, w.held('red')[0]); const arcs = (view, l) => draw(w, view, undefined, l).log.filter(l => l.startsWith('strokeStyle #2f5f96')).length;
   assert.equal(arcs({ time: 1 }), 0); assert.ok(arcs({ time: 1.1 }, layer([ours.id])) > 0); assert.ok(arcs({ time: 1.2, hover: { kind: 'group', id: ours.id } }) > 0); assert.deepEqual(draw(w, { time: 1.3 }).wings.map(q => [q.id, q.to]), [[ours.id, ours.post.to]]);
 });
+test('a drone flies with its nose in front, ours and his', () => {
+  for (const side of ['blue', 'red']) {
+    const { w, ours, his, over } = sky(); over(side === 'blue' ? ours : his, w.held('blue')[0]); let t = 20, last = null, n = 0, worst = 1;
+    for (let i = 0; i < 400; i++) {
+      const { log } = draw(w, { time: t += 0.2 }), k = log.findLastIndex((l, j) => l.startsWith('rotate') && log[j - 1].startsWith('translate')); assert.ok(k > 0); const [, x, y] = log[k - 1].split(' ').map(Number), nose = +log[k].split(' ')[1];
+      if (last && i > 40) { const dx = x - last[0], dy = y - last[1], d = Math.hypot(dx, dy); if (d > 0.3) { n++; worst = Math.min(worst, (dx * Math.cos(nose) + dy * Math.sin(nose)) / d); } } last = [x, y];
+    }
+    assert.ok(n > 200, `${side}: ${n} steps`); assert.ok(worst > 0.6, `${side}: ${worst.toFixed(2)}, 1 is straight ahead and -1 backwards`);
+  }
+});
 test('it circles while the clock runs, stands still with the clock, and with calm motion it never moves', () => {
   const { w, ours, over } = sky(); over(ours, w.held('red')[0]); w.air.closed[w.held('blue').find(q => q.id !== ours.territoryId).id] = w.time + 5; let t = 10; const shot = (view = {}) => draw(w, { time: t += 0.2, ...view }).log.join('\n'), run = (n, view) => { let s; for (let i = 0; i < n; i++) s = shot(view); return s; };
   const a = run(20); assert.notEqual(run(20), a); const b = run(2, { still: true }); assert.equal(run(20, { still: true }), b);
