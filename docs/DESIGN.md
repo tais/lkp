@@ -152,7 +152,7 @@ come down under you. Nobody has to order floors; "Stay downstairs" is the only c
 **Opening fire.** Whoever attacks may plan artillery, smoke and rockets before Begin. They land three to eight seconds after it. It pins two or three teams for half a
 minute and costs the defender one or two men, so it is worth having, and no more than that. The enemy and the lieutenant do the same, on what the map tells them.
 
-**Cars in the way.** A car that was left behind stops nobody on tracks. With room he drives round it, else he pushes it aside, and he drives over it when it is burnt out or cannot go anywhere. A tank moves another tank too, slowly. On wheels nobody pushes anything.
+**Cars in the way.** A car that was left behind stops nobody on tracks. With room he drives round it, else he pushes it aside, and he drives over it when it is burnt out or cannot go anywhere. A tank moves another tank too, slowly. On wheels nobody pushes anything. What is left of a car under the tracks is sheet metal and a tyre, not stones.
 
 **The start line.** Villages, farmland and all but the largest airfields have a line of old walls, trees and double hedges some 20 m in from the edge where the attacker comes in, with gaps of 8 m for vehicles. A task force that comes in from another side finds one there too. His lieutenant forms up behind it, where the fewest windows look at him. Everybody lies low and holds fire while the guns speak and the drone has a look. After 12 to 25 seconds the attack begins, or sooner when two teams are found out.
 
@@ -256,8 +256,11 @@ At rest nothing covers the field except the top bar, a narrow rail of tiles on t
 ## Look
 
 - World scale is a printed topographic staff map on warm paper. Zooming in turns paper into real terrain.
+- The battlefield is a painted view from the air in muted colours. Trees are painted leaf by leaf, twelve for each landscape: broad leaves, palms and dusty olives, spruce, pine and birch. A wood mixes them in groups, a garden keeps to one kind. The sun is warm, the shade cool, every tree throws a shadow of its own shape, and the foot of a wall is softly darker.
 - **An enemy in sight** is found at a glance and stays calm: himself in his own clothes with one thin red line around him, faint grey steps behind who walks, and one dark plate with a red edge for each team with its sign and the number of men in sight. From far away he is a small plain red figure. Nothing red lies on the ground.
   He is seen from above, like everybody else, and he moves.
+- **Men and vehicles** are seen from straight above and told apart by light before colour: ours pale and cool, his dark and warm. A man is read by his posture and his weapon, and by the shadow of somebody who stands, kneels or lies. Vehicles wear camouflage, mud of the land they drive through, and what their crew carries along. From far away the small things and most patches are left out, so a tank stays a tank. The dead lie still and grey, without blood around them.
+
 - **Your own people** have a thin even line around their real shape too, pale and cool, calmer than the red one. Every man and the vehicle of a chosen squad have a thick yellow line, so you see who belongs to it across three houses or in the bushes; the squad under the mouse has a white one.
   Under trees and in smoke the line is as faint as the man, the wounded have hardly any and the dead none. Each squad has one plate in the full colour of its task force: its sign, its number and a small arrow that points at it. The name and a stroke for every man come when it is the only one chosen or under the mouse.
   Trouble hangs on the side of the plate, the bar at its foot only shows once somebody is missing. A plate hangs above its men, covers nobody and slides when it has to move. Close by it is a little smaller.
@@ -284,6 +287,10 @@ At rest nothing covers the field except the top bar, a narrow rail of tiles on t
   blue pencil `#4d8fd6`, red pencil `#d8452e`, amber `#e0a030`, green `#7fa35a`.
 - Fonts (system only): labels `"DIN Condensed", "Avenir Next Condensed", "Arial Narrow", sans-serif`,
   text `"Avenir Next", "Segoe UI", system-ui, sans-serif`, radio `ui-monospace, Menlo, Consolas, monospace`.
+- The ground is made of something: grass of blades, earth of clods, rows of crops that follow the field, with thin places and corn that lies down. Kinds of ground grow into each other in tufts and stalks. People leave traces: ruts with grass between them, a path from every door to the road, a bare strip along the walls, puddles, leaves under a wood, a stone or a plank here and there. All of it is quiet, nothing on it is taller than a boot, and it tells nothing about trenches, bunkers or objectives.
+- **Houses and fire have a past.** Roofs are faded, mossy and mended, with chimneys, gutters and vents, calm behind the number and open to the rafters where a shell came through. Without the roof you see plaster, brick and rooms somebody lived in, all of it darker than any man.
+  Smoke has a side in the sun and hides exactly as much as it always did. A shell throws earth, a tank gun sweeps up dust, a wreck burns with black smoke, glows at night and smoulders for a minute. A wall of smoke is calm, with large and small billows and torn edges.
+- What was left behind before the battle has its own story: a car in the street has rust, dents, broken glass or a flat tyre, a jet on an airfield faded camouflage and covers that are gone. Tracks press soft bars into earth, wheels two plain strips, and both leave little on hard ground.
 
 ## Built so it can grow into large-scale PvE
 

@@ -11,7 +11,8 @@ import { clamp, lerp, smooth, TAU } from '../core/math.js';
 import { WEAPONS } from '../data/weapons.js';
 import { T } from '../data/tiles.js';
 import { makeCanvas } from './pencil.js';
-import { cloudNoise, dustAt, craterMark } from './terrain.js';
+import { dustAt, craterMark, daylight, battleHour } from './terrain.js';
+import { cloud, glow, burst, trail, sunFrom, VARIANTS } from './puffs.js';
 import { SUPPORT } from '../data/units.js';
 import { VEHICLE_SHAPE } from './sprites.js';
 import { smokes } from './aircraft.js';
@@ -20,14 +21,15 @@ import { isTruck } from './supplies.js';
 
 const MAX = 1500, HAZE = 48, SCREENS = 3.5, MAX_CASES = 420, CELL = 2, UNDER = 300, FOUND = 25;       // particles, clouds of haze among them, how many times smoke may cover the screen in one frame, spent cases on the ground, metres per smoke cell, shell holes nobody has seen yet, how many of them are found at once
 // How many of a kind may be in the air. When twenty-five batteries land on one spot there must be room left for the smoke, or the greatest noise makes the emptiest picture.
-const MOST = { chunk: 230, spark: 170, light: 240, ring: 16, dust: 190 }, SHELL = 7;    // SHELL: from this radius on an explosion is a howitzer shell and not a mortar bomb
+const MOST = { chunk: 230, spark: 170, light: 240, ring: 16, dust: 190, burst: 14 }, SHADES = 40, EMBERS = 60, SHELL = 7;    // SHELL: from this radius on an explosion is a howitzer shell and not a mortar bomb. SHADES: clouds that throw a shadow. EMBERS: seconds a wreck goes on smouldering
 // The screen under fire. One shell close by is a short push of a few pixels. Many are no wilder than that: the ground rolls, slow and deep, and never further than ROLL.
 const NEAR = 40, BESIDE = 6;  // metres from a flash to the report it belongs to, and to a man in sight who explains the fire himself
 const JOLT = 2.6, ROLL = 5.5, HELD = 0.35, BATCH = 0.3;     // pixels, pixels, what is left of it while you are giving orders, seconds between two coats of craters under a barrage
 const rnd = (a = 1, b) => (b === undefined ? Math.random() * a : a + Math.random() * (b - a));
-const WHITE = '222,222,216', GREY = '205,203,196', DARK = '54,51,47', ASH = '104,99,91';    // smoke
+const SHADE = '14,17,26', WHITE = '222,222,216', GREY = '205,203,196', DARK = '54,51,47', ASH = '104,99,91', SCREEN = ['236,234,226', '214,214,210', '176,180,186'], CALM = 0.2;    // smoke, the three sides of a smoke screen, and how much light and shade there is in it
 const WALLS = new Set([T.WALL, T.WINDOW, T.LOWWALL, T.CONTAINER]);
 const HEAVY = new Set(['artillery', 'rockets', 'airstrike']), LOUD = new Set(['he', 'bomb', 'salvo']), FROM = { west: 0, east: Math.PI, north: Math.PI / 2, south: -Math.PI / 2 };   // the way things fly that come in over that edge
+const EARTH = { arid: '150,122,84', boreal: '84,70,54' }, earthOf = (map, d) => (d.hard ? '120,114,104' : EARTH[map.biome] || '98,76,52'), STAR = size => (size > 3 ? 'muzzle3' : size > 1.2 ? 'muzzle2' : 'muzzle');
 const TRACER = { blue: '255,238,176', red: '255,158,96' };
 // flash size in metres, how often a round is a bright tracer, recoil smoke
 const FIRE = {
@@ -36,56 +38,12 @@ const FIRE = {
   aagun: [2.1, 1], heli_cannon: [1.9, 1], heli_rocket: [1.3, 1],
 };
 
-// ---------- sprites ----------
-const sprites = new Map();
-function cloud(rgb, v) {
-  const key = rgb + v; let s = sprites.get(key); if (s) return s;
-  const n = 96, cv = makeCanvas(n, n), g = cv.getContext('2d'), im = g.createImageData(n, n), d = im.data, c = rgb.split(',').map(Number), R = n / 2;
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-    const u = (x + 0.5 - R) / R, w = (y + 0.5 - R) / R, r = Math.hypot(u, w); if (r >= 1) continue;
-    const big = cloudNoise(x * 0.85 + v * 91, y * 0.85 + v * 47), small = cloudNoise(x * 2.4 + v * 13, y * 2.4 + v * 77),
-      a = clamp((1 - r) * 1.7 - (0.62 - big) * 1.25 - (0.5 - small) * 0.3, 0, 1);
-    const lit = 0.9 - (u * 0.35 + w * 0.55) * 0.22 + (big - 0.5) * 0.42 + (small - 0.5) * 0.14, i = (y * n + x) * 4;
-    d[i] = c[0] * lit; d[i + 1] = c[1] * lit; d[i + 2] = c[2] * lit; d[i + 3] = a * a * (3 - 2 * a) * 215 * clamp((1 - r) * 4, 0, 1);
-  }
-  g.putImageData(im, 0, 0); sprites.set(key, cv); return cv;
-}
-function glow(name) {
-  let s = sprites.get(name); if (s) return s;
-  const n = 96, cv = makeCanvas(n, n), g = cv.getContext('2d'), R = n / 2; g.translate(R, R);
-  const disc = stops => {
-    const q = g.createRadialGradient(0, 0, 0, 0, 0, R);
-    for (const [o, c] of stops) q.addColorStop(o, c); g.fillStyle = q; g.fillRect(-R, -R, n, n);
-  };
-  if (name === 'red') disc([[0, 'rgba(255,226,190,1)'], [0.16, 'rgba(255,96,58,0.95)'], [0.42, 'rgba(240,44,24,0.5)'], [1, 'rgba(220,30,16,0)']]);
-  else if (name === 'light') disc([[0, 'rgba(255,214,140,0.8)'], [0.3, 'rgba(255,168,84,0.32)'], [1, 'rgba(255,120,40,0)']]);
-  else if (name === 'core')
-    disc([[0, 'rgba(255,255,246,1)'], [0.35, 'rgba(255,232,164,0.95)'], [0.7, 'rgba(255,150,60,0.45)'], [1, 'rgba(255,90,20,0)']]);
-  else if (name === 'fire') {
-    for (let i = 0; i < 9; i++) {
-      const a = i / 9 * TAU, r = R * (0.25 + 0.3 * cloudNoise(i * 40, 9)),
-        q = g.createRadialGradient(Math.cos(a) * r, Math.sin(a) * r, 0, Math.cos(a) * r, Math.sin(a) * r, R * 0.42);
-      q.addColorStop(0, 'rgba(255,196,92,0.5)'); q.addColorStop(0.5, 'rgba(240,110,30,0.32)'); q.addColorStop(1, 'rgba(160,40,8,0)'); g.fillStyle = q;
-      g.fillRect(-R, -R, n, n);
-    }
-  }
-  else {                                                              // muzzle flash: points along +x
-    disc([[0, 'rgba(255,250,220,0.55)'], [0.4, 'rgba(255,190,90,0.18)'], [1, 'rgba(255,140,40,0)']]);
-    g.fillStyle = 'rgba(255,222,140,0.85)';
-    for (const [a, l, w] of [[0, 0.95, 0.16], [0.6, 0.48, 0.1], [-0.6, 0.48, 0.1], [1.35, 0.3, 0.09], [-1.35, 0.3, 0.09]]) {
-      g.save(); g.rotate(a); g.beginPath(); g.moveTo(0, -R * w); g.quadraticCurveTo(R * l * 0.6, -R * w * 0.7, R * l, 0);
-      g.quadraticCurveTo(R * l * 0.6, R * w * 0.7, 0, R * w); g.fill(); g.restore();
-    }
-    g.fillStyle = 'rgba(255,255,240,1)'; g.beginPath(); g.ellipse(R * 0.18, 0, R * 0.3, R * 0.11, 0, 0, TAU); g.fill();
-  }
-  sprites.set(name, cv); return cv;
-}
-
 // Makes the clouds a battle on this ground will need, one per step, so the first explosion does not stutter.
-export function* warmEffects(map) {
+export function* warmEffects(map, light) {
   const soil = { arid: '194,170,130', boreal: '128,114,96' }[map.biome] || '152,132,102';
-  for (const n of ['light', 'core', 'fire', 'muzzle', 'red']) { glow(n); yield; }
-  for (const c of [WHITE, GREY, DARK, ASH, soil, '172,167,156', '196,186,166']) for (let v = 0; v < 3; v++) { cloud(c, v); yield; }
+  if (light) sunFrom(light); for (const n of ['light', 'core', 'red', 'wave', 'comet', 'muzzle', 'muzzle2', 'muzzle3', ...[0, 1, 2, 3].flatMap(i => ['fire' + i, 'flame' + i])]) { glow(n); yield; }
+  for (const c of SCREEN) for (let v = 0; v < VARIANTS; v++) { cloud(c, v, CALM); yield; }
+  for (const c of [DARK, GREY, soil, WHITE, ASH, SHADE, '172,167,156', '196,186,166']) for (let v = 0; v < VARIANTS; v++) { cloud(c, v); yield; } for (let v = 0; v < 3; v++) { trail(v); yield; burst(earthOf(map, {}), v); yield; burst(earthOf(map, { hard: true }), v); yield; }
 }
 
 // What a blast or a hit leaves on the ground for good, in the form Terrain takes. t is the battle time it was made.
@@ -107,7 +65,7 @@ export class Effects {
   constructor() {
     this.shake = 0;                       // px of the last push, at most JOLT
     this.roar = 0; this.heat = 0; this.swing = 0; // how much of the roll there is, 0 to 1. Blasts of the last second or so, a rocket counts for half
-    this.held = false; this.hush = 1; this.kinds = { chunk: 0, spark: 0, light: 0, ring: 0, dust: 0 }; this.fresh = []; this.coat = 0; this.soft = null; this.area = 0; this.veil = 0; // soft: a sheet at half the size for smoke, when there is a lot of it
+    this.held = false; this.hush = 1; this.kinds = { chunk: 0, spark: 0, light: 0, ring: 0, dust: 0, burst: 0 }; this.fresh = []; this.coat = 0; this.soft = null; this.area = 0; this.veil = 0; // soft: a sheet at half the size for smoke, when there is a lot of it
     this.battle = null; this.time = 0; this.live = []; this.free = []; this.cases = []; this.caseAt = 0;
     this.marks = [];                      // decals for the terrain, collected by BattleView
     this.fires = new Map();               // things that burn: key -> { x, y, until, size }
@@ -118,6 +76,7 @@ export class Effects {
     this.ours = [];                       // where our own guns, rockets and jets are at work: { x, y, r, until }
     this.pyres = new Map();               // trucks that burn with everything on them: vehicle id -> { x, y, from, until }
     this.asked = new WeakSet(); this.coming = new Set(); this.fell = null; this.bursts = new Map(); this.hints = [];
+    this.sun = daylight(12); this.lookIn = 0;
     this.under = [];                      // what our shells did where nobody of us could look: { x, y, marks }. It shows when somebody gets there
   }
   clear() { for (const p of this.live) this.free.push(p); this.live.length = 0; this.trails.clear(); this.warnings.length = 0; this.ours.length = 0; this.coming.clear(); this.pyres.clear(); this.hints.length = 0; this.shake = this.roar = this.heat = 0; for (const k in this.kinds) this.kinds[k] = 0; this.settle(); }
@@ -132,7 +91,7 @@ export class Effects {
   }
   drop(i) { const p = this.live[i]; if (p.sort in MOST) this.kinds[p.sort]--; const q = this.live.pop(); if (i < this.live.length) this.live[i] = q; this.free.push(p); }
   puff(x, y, rgb, r0, r1, life, a, o = {}) {
-    return this.add('puff', x, y, { spr: cloud(rgb, (Math.random() * 3) | 0), r0, r1, life, a, wind: 1, drag: 2.2, ...o });
+    return this.add('puff', x, y, { spr: cloud(rgb, (Math.random() * VARIANTS) | 0), r0, r1, life, a, wind: 1, drag: 2.2, ...o });
   }
   flash(x, y, name, r, life, a = 1) { return this.add('light', x, y, { spr: glow(name), r0: r, r1: r * 1.25, life, a, layer: 'glow' }); }
   sparks(x, y, n, speed, ang = 0, spread = TAU) {
@@ -149,9 +108,11 @@ export class Effects {
     }
   }
 
+  // The light stands where it stood when the ground was painted, but night may fall during a battle.
+  look() { const b = this.battle; this.sun = { ...daylight(battleHour(b.spec)), night: daylight(battleHour(b.spec, b.time || 0)).night }; this.lookIn = 2; }
   // ---------- events ----------
   consume(events, battle) {
-    this.battle = battle;
+    if (this.battle !== battle) { this.battle = battle; this.look(); sunFrom(this.sun); }
     for (const e of events) {
       if (e.vis === false) { if (e.t === 'shot' && e.felt) this.felt(e); else if (e.t === 'explosion' && this.called(e)) this.plume(e); continue; }
       switch (e.t) {
@@ -188,10 +149,10 @@ export class Effects {
     return { x: e.x + Math.cos(veh.heading) * s.pivot + ux * reach, y: e.y + Math.sin(veh.heading) * s.pivot + uy * reach, veh };
   }
   shot(e) {
-    const dx = e.tx - e.x, dy = e.ty - e.y, d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d, [size, every] = FIRE[e.weapon] || [0.8, 4],
+    if (e.weapon === 'tankgun' && !e.z1) { this.launch(e); return; } const dx = e.tx - e.x, dy = e.ty - e.y, d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d, [size, every] = FIRE[e.weapon] || [0.8, 4],
       m = e.z0 ? { x: e.x + ux * 5.8, y: e.y + uy * 5.8 } : this.muzzle(e, ux, uy), ang = Math.atan2(uy, ux); if (e.z1) { this.skyward(e, m, ux, uy, d, size, ang); return; }
-    this.add('muzzle', m.x, m.y, { spr: glow('muzzle'), r0: size, r1: size, life: 0.055, ang: ang + rnd(-0.1, 0.1), layer: 'glow' });
-    if (size > 0.5) this.flash(m.x, m.y, 'light', size * 2.6, 0.07, 0.5);
+    const wide = size * rnd(0.85, 1.2); this.add('muzzle', m.x, m.y, { spr: glow(STAR(size)), r0: wide, r1: wide, life: 0.055, ang: ang + rnd(-0.1, 0.1), layer: 'glow' });
+    if (size > 0.5) this.flash(m.x, m.y, 'light', size * (2.6 + this.sun.night * 1.6), 0.07, 0.5); if (size > 1.5 && Math.random() < 0.4) this.kickUp(m.x, m.y, ang, 3, 1.2, 0.22);
     if (Math.random() < 0.3) this.puff(m.x, m.y, GREY, 0.12, 0.5 + size * 0.45, 0.7, 0.24, { vx: ux * 2, vy: uy * 2 });
     const bright = ++this.shots % every === 0;
     this.add('tracer', m.x, m.y, { x1: e.tx, y1: e.ty, len: d, life: Math.min(0.24, d / 520) + 0.045, rgb: TRACER[e.side] || TRACER.blue,
@@ -210,7 +171,7 @@ export class Effects {
   skyward(e, m, ux, uy, d, size, ang) {
     const key = `${e.weapon}${Math.round(e.x)} ${Math.round(e.y)} ${e.time}`, n = this.bursts.get(key) || 0; if (this.bursts.size > 40) this.bursts.clear(); this.bursts.set(key, n + 1);
     const wait = n * 0.065, big = e.weapon === 'aagun', on = big ? rnd(10, 34) : rnd(16, 40), side = big && n % 2 ? 1 : -1, x = m.x - uy * (big ? side * 1.44 : 0), y = m.y + ux * (big ? side * 1.44 : 0), x1 = e.tx + ux * on, y1 = e.ty + uy * on, l = Math.hypot(x1 - x, y1 - y);
-    this.add('muzzle', x, y, { spr: glow('muzzle'), r0: size, r1: size, life: 0.06, age: -wait, ang, layer: 'glow' }); if (!n) this.flash(x, y, 'light', size * 3, 0.16, 0.55);
+    this.add('muzzle', x, y, { spr: glow(STAR(size)), r0: size, r1: size, life: 0.06, age: -wait, ang, layer: 'glow' }); if (!n) this.flash(x, y, 'light', size * 3, 0.16, 0.55);
     this.add('tracer', x, y, { x1, y1, len: l, life: Math.min(0.42, l / 340) + 0.045, age: -wait, rgb: TRACER[e.side] || TRACER.blue, a: 1, r0: big ? 2.8 : 1.8, layer: 'glow' });
     if (!big) return; const t = wait + Math.min(0.42, d / 340), bx = e.tx + rnd(-3.5, 3.5), by = e.ty + rnd(-3.5, 3.5);
     this.add('light', bx, by, { spr: glow('core'), r0: 1.1, r1: 1.6, life: 0.09, age: -t, layer: 'glow' }); this.puff(bx, by, DARK, 0.7, rnd(1.9, 3), rnd(1.4, 2.6), 0.85, { age: -t, drag: 0.4 });
@@ -283,27 +244,25 @@ export class Effects {
     if (kind === 'thrown') return;
     if (e.z0) { this.flash(e.x + ux * 1.5, e.y + uy * 1.5, 'light', 5, 0.14, 0.8); for (let i = 0; i < 5; i++) this.puff(e.x - ux * i * 0.7 + rnd(-0.4, 0.4), e.y - uy * i * 0.7 + rnd(-0.4, 0.4), GREY, 0.4, rnd(1, 1.8), rnd(0.7, 1.4), 0.5, { vx: -ux * rnd(2, 9), vy: -uy * rnd(2, 9) }); return; } // from a pod under a wing
     const [size] = FIRE[e.weapon] || [1.5], m = this.muzzle(e, ux, uy), ang = Math.atan2(uy, ux), dust = dustAt(this.battle.map, e.x, e.y);
-    this.add('muzzle', m.x, m.y, { spr: glow('muzzle'), r0: size, r1: size, life: e.weapon === 'tankgun' ? 0.11 : 0.07, ang, layer: 'glow' });
-    this.flash(m.x, m.y, 'light', size * 2.4, 0.13, 0.7);
+    this.add('muzzle', m.x, m.y, { spr: glow(STAR(size)), r0: size, r1: size * 1.1, life: e.weapon === 'tankgun' ? 0.12 : 0.07, ang, layer: 'glow' });
+    this.flash(m.x, m.y, 'light', size * (2.4 + this.sun.night), 0.13, 0.7);
     if (kind === 'rocket' || kind === 'missile') {                       // back-blast: what gives a rocket team away
       for (let i = 0; i < 9; i++) {
         const a = ang + Math.PI + rnd(-0.45, 0.45), v = rnd(4, 15);
         this.puff(e.x - ux * 0.6, e.y - uy * 0.6, i % 3 ? GREY : dust.color, 0.35, rnd(1.2, 2.4), rnd(0.9, 2.1), 0.55,
           { vx: Math.cos(a) * v, vy: Math.sin(a) * v });
       }
-      this.add('muzzle', e.x - ux * 0.7, e.y - uy * 0.7, { spr: glow('muzzle'), r0: 1.6, r1: 1.6, life: 0.09, ang: ang + Math.PI, layer: 'glow' });
+      this.add('muzzle', e.x - ux * 0.7, e.y - uy * 0.7, { spr: glow('muzzle2'), r0: 1.6, r1: 1.6, life: 0.09, ang: ang + Math.PI, layer: 'glow' });
     } else if (e.weapon === 'tankgun') {
-      this.kick(m.x, m.y, 3.4);
-      for (let i = 0; i < 9; i++) {
-        const a = ang + rnd(-0.6, 0.6), v = rnd(3, 16);
-        this.puff(m.x, m.y, GREY, 0.5, rnd(1.4, 2.8), rnd(0.8, 2), 0.5, { vx: Math.cos(a) * v, vy: Math.sin(a) * v });
-      }
-      for (let i = 0; i < 10; i++) {
-        const a = i / 10 * TAU, v = rnd(5, 9);
-        this.puff(m.x - ux * 1.5, m.y - uy * 1.5, dust.color, 0.6, rnd(1.4, 2.4), rnd(0.7, 1.5), 0.36,
-          { vx: Math.cos(a) * v, vy: Math.sin(a) * v, layer: 'ground' });
-      }
+      this.kick(m.x, m.y, 3.4); this.add('light', m.x + ux * 1.6, m.y + uy * 1.6, { spr: glow('fire1'), r0: 1, r1: 2.4, life: 0.2, a: 0.9, vx: ux * 9, vy: uy * 9, drag: 6, layer: 'glow' });
+      this.kickUp(m.x, m.y, ang, 26, 4.2, 0.5);
+      for (let i = 0; i < 12; i++) { const a = ang + (i % 3 ? rnd(-0.3, 0.3) : (i & 1 ? 1.5 : -1.5)), v = i % 3 ? rnd(4, 22) : rnd(5, 9); this.puff(m.x + ux * 0.4, m.y + uy * 0.4, i % 4 ? GREY : ASH, 0.5, rnd(1.5, 2.9), rnd(1, 2.6), 0.5, { vx: Math.cos(a) * v, vy: Math.sin(a) * v, drag: 3.4 }); }
     } else for (let i = 0; i < 3; i++) this.puff(m.x, m.y, GREY, 0.25, rnd(0.8, 1.4), rnd(0.6, 1.2), 0.4, { vx: ux * rnd(1, 4), vy: uy * rnd(1, 4) });
+  }
+  // The blast at the end of a barrel sweeps the dust off the ground: two wings to the sides, low and flat, and less of it ahead.
+  kickUp(x, y, ang, n, r, a) {
+    const d = dustAt(this.battle.map, x, y); if (d.water || d.metal) return;
+    for (let i = 0; i < n; i++) { const q = ang + (i % 5 ? (i & 1 ? 1 : -1) * rnd(0.5, 1.75) : rnd(-0.4, 0.4)), v = rnd(0.5, 1) * r * 3.4; this.puff(x + rnd(-0.4, 0.4), y + rnd(-0.4, 0.4), d.color, r * 0.16, r * rnd(0.36, 0.72), rnd(0.8, 2), d.hard ? a * 0.6 : a, { vx: Math.cos(q) * v, vy: Math.sin(q) * v, drag: 2.9, wind: 0.6, layer: 'ground' }); }
   }
   impact(x, y) {
     const d = dustAt(this.battle.map, x, y);
@@ -322,11 +281,11 @@ export class Effects {
       fiery = e.kind === 'vehicle' || e.kind === 'rocket'; this.warmTo(e); const room = this.room, wide = 1.45 - 0.45 * room; // when everything goes up at once: fewer clouds, but larger ones
     this.kick(x, y, big ? 16 : small ? 2 : light ? 3.6 : Math.min(9, r * 0.95));
     if (big || Math.random() < room + 0.1) this.flash(x, y, 'light', r * (big ? 5 : 3.4), big ? 0.4 : 0.22, 0.9 * this.dim); this.flash(x, y, 'core', r * (small ? 0.55 : 0.8), big ? 0.24 : 0.13);
-    this.add('ring', x, y, { r0: r * 0.3, r1: r * (big ? 3.4 : 2.1), life: big ? 0.34 : 0.2, a: 0.34, layer: 'ground' });
+    this.add('ring', x, y, { spr: glow('wave'), r0: r * 0.3, r1: r * (big ? 3.4 : 2.1), life: big ? 0.45 : 0.3, a: 0.42, layer: 'ground' });
     const fire = small ? 2 : big ? 14 : fiery ? 9 : Math.max(2, Math.round((light ? 3 : 5) * (0.4 + 0.6 * room)));
     for (let i = 0; i < fire; i++) {
       const a = rnd(TAU), q = rnd(r * 0.3);
-      this.add('light', x + Math.cos(a) * q, y + Math.sin(a) * q, { spr: glow('fire'), r0: r * 0.2, r1: r * rnd(0.4, 0.72),
+      this.add('light', x + Math.cos(a) * q, y + Math.sin(a) * q, { spr: glow('fire' + (i & 3)), r0: r * 0.2, r1: r * rnd(0.4, 0.72),
         life: rnd(0.22, big ? 0.9 : 0.5), a: 0.95, vx: Math.cos(a) * r * 0.7, vy: Math.sin(a) * r * 0.7, drag: 3, layer: 'glow' });
     }
     const n = Math.round((small ? 6 : big ? 34 : light ? 9 : 14) * room); for (let i = 0; i < n; i++) {
@@ -335,6 +294,7 @@ export class Effects {
         r * rnd(0.34, 0.68) * wide, rnd(1.1, small ? 2 : 3.6) + (big ? 2.4 : 0), dark ? 0.62 : 0.56,
         { vx: Math.cos(a) * v, vy: Math.sin(a) * v, drag: 2.6 });
     }
+    if (!d.water && !fiery && map.buildingAt(x, y) < 0) this.add('burst', x, y, { spr: burst(earthOf(map, d), (Math.random() * 3) | 0), r0: r * 0.45, r1: r * (small ? 0.7 : light ? 1 : 1.25), life: small ? 0.45 : big ? 1.3 : 0.85, a: 0.95, ang: rnd(TAU) }); // over the dust, so the jets show
     this.pall(e, r, big, d.water ? WHITE : d.color);
     for (let i = 0; i < (small ? 6 : light ? 7 : 14) * room; i++) {
       const a = i / 14 * TAU + rnd(0.3), v = r * rnd(1.6, 2.8);
@@ -342,7 +302,7 @@ export class Effects {
         { vx: Math.cos(a) * v, vy: Math.sin(a) * v, drag: 3.2, layer: 'ground' });
     }
     if (!d.water) {
-      this.chunks(x, y, Math.round((small ? 5 : big ? 44 : light ? 8 : 15) * room), r * 1.5, d.hard ? '116,108,96' : '74,60,44', small ? 0.08 : 0.15);
+      this.chunks(x, y, Math.round((small ? 5 : big ? 44 : light ? 8 : 15) * room), r * 1.5, d.hard ? '116,108,96' : '74,60,44', small ? 0.08 : r < SHELL ? 0.15 : 0.21);
       this.sparks(x, y, Math.round((small ? 5 : big ? 30 : light ? 6 : 12) * room), r * 4.5);
       this.fresh.push(...marksOf(e, map, e.time)); if (this.heat < 5) this.settle();
     }
@@ -397,7 +357,7 @@ export class Effects {
         }
       }
     }
-    if (!b) return; if (this.warnings.length) this.warnings = this.warnings.filter(w => w.until > (b.time || 0));
+    if (!b) return; if ((this.lookIn -= dt) <= 0) this.look(); if (this.warnings.length) this.warnings = this.warnings.filter(w => w.until > (b.time || 0));
     if (b.time !== this.tick) { this.tick = b.time; this.lead = 0; } else this.lead = Math.min(0.1, this.lead + dt);
     this.burn(b, dt); this.fly(b); this.salvo(b); this.flights(b, dt); this.dust(b, dt); this.smoke(b, dt);
   }
@@ -407,14 +367,16 @@ export class Effects {
       this.flash(x, y, 'core', rnd(0.7, 1.8), 0.09); this.sparks(x, y, 4, 15); if (Math.random() < 0.6) this.add('tracer', x, y, { x1: x + Math.cos(a) * l, y1: y + Math.sin(a) * l, len: l, life: l / 90 + 0.045, rgb: '255,196,110', a: 0.9, r0: 1.5, layer: 'glow' }); if (Math.random() < 0.2) this.chunks(x, y, 3, 7, '60,54,46', 0.13);
     }
     for (const [k, f] of this.fires) {
-      const left = f.until - b.time; if (left <= 0) { this.fires.delete(k); continue; } const q = f.size * clamp(left / 25, 0.35, 1);
-      if (Math.random() < dt * 13)
-        this.add('light', f.x + rnd(-0.8, 0.8) * q, f.y + rnd(-0.8, 0.8) * q, { spr: glow('fire'), r0: q * rnd(0.5, 0.9), r1: q * rnd(0.25, 0.5),
-          life: rnd(0.25, 0.6), a: 0.85, vx: wind(b).x * 0.6, vy: wind(b).y * 0.6 - 0.2, layer: 'glow' });
-      if (Math.random() < dt * 2) this.flash(f.x, f.y, 'light', q * rnd(3.5, 5), 0.5, 0.3);
-      if (Math.random() < dt * (f.size > 2 ? 11 : 5.5))
-        this.puff(f.x + rnd(-0.5, 0.5) * q, f.y + rnd(-0.5, 0.5) * q, Math.random() < 0.75 ? DARK : ASH, q * 0.5, q * rnd(1.7, 2.9), rnd(2.6, 5) * (f.size > 2 ? 1.8 : 1), f.size > 2 ? 0.62 : 0.5,
-          { wind: f.size > 2 ? 2.4 : 1.7, vy: -0.3, drag: 0.1 });
+      const left = f.until - b.time, big = f.size > 2; if (left <= (f.size > 1 ? -EMBERS : 0)) { this.fires.delete(k); continue; }
+      if (left <= 0) { if (Math.random() < dt * 1.5 * (1 + left / EMBERS)) this.puff(f.x + rnd(-0.6, 0.6), f.y + rnd(-0.6, 0.6), Math.random() < 0.6 ? GREY : ASH, 0.4, f.size * rnd(1.1, 1.9), rnd(3, 5.5), 0.24, { wind: 1.7, vy: -0.2, drag: 0.1 }); continue; } // it smoulders on
+      const q = f.size * clamp(left / 25, 0.35, 1);
+      if (Math.random() < dt * 9)
+        this.add('light', f.x + rnd(-0.8, 0.8) * q, f.y + rnd(-0.8, 0.8) * q, { spr: glow('flame' + ((Math.random() * 4) | 0)), r0: q * rnd(0.5, 0.9), r1: q * rnd(0.25, 0.5),
+          life: rnd(0.25, 0.6), a: 0.8, ang: blow(b) + rnd(-0.6, 0.6), vx: wind(b).x * 0.6, vy: wind(b).y * 0.6 - 0.2, layer: 'glow' });
+      if (f.size > 1 && Math.random() < dt * 2.2) this.sparks(f.x, f.y, 1, 3 * q);
+      if (Math.random() < dt * (big ? 11 : 6))
+        this.puff(f.x + rnd(-0.4, 0.4) * q, f.y + rnd(-0.4, 0.4) * q, Math.random() < 0.85 ? DARK : ASH, q * 0.45, q * rnd(1.7, 3.1), rnd(3.6, 7) * (big ? 1.6 : 1), big ? 0.66 : 0.56,
+          { wind: big ? 3 : 2.7, vy: -0.3, vx: rnd(-0.2, 0.2), drag: 0.1 });
     }
   }
   // Rockets of a salvo on their last stretch: they come over from their own side of the field, each on a rope of smoke.
@@ -423,7 +385,7 @@ export class Effects {
     if (this.ours.length) this.ours = this.ours.filter(q => q.until > (b.time || 0)); if (!b.strikes || !b.strikes.length) { if (this.coming.size) this.coming.clear(); return; }
     for (const s of b.strikes) {
       const left = s.at - b.time; if (s.kind !== 'rocket' || left > 0.62 || left <= 0 || this.coming.has(s)) continue; this.coming.add(s); if (s.side !== 'blue' && b.visAt && !b.visAt(s.x, s.y)) continue;
-      const a = (FROM[b.sides && b.sides[s.side] && b.sides[s.side].edge] ?? (s.side === 'blue' ? 0 : Math.PI)) + rnd(-0.09, 0.09), l = rnd(70, 95); this.add('rope', s.x - Math.cos(a) * l, s.y - Math.sin(a) * l, { x1: s.x, y1: s.y, len: left, life: left + 1.5, a: 0.5, r0: 0.55, r1: 2.1, wind: 1 });
+      const a = (FROM[b.sides && b.sides[s.side] && b.sides[s.side].edge] ?? (s.side === 'blue' ? 0 : Math.PI)) + rnd(-0.09, 0.09), l = rnd(70, 95); this.add('rope', s.x - Math.cos(a) * l, s.y - Math.sin(a) * l, { x1: s.x, y1: s.y, len: left, life: left + 2.4, a: 0.9, r0: 1.1, r1: 2.6, wind: 1, ang: a, spr: trail((Math.random() * 3) | 0) });
       this.add('comet', s.x - Math.cos(a) * l, s.y - Math.sin(a) * l, { x1: s.x, y1: s.y, life: left, ang: a, a: 1, layer: 'glow' });
     }
   }
@@ -432,7 +394,7 @@ export class Effects {
     for (const a of b.aircraft || []) {
       const l = this.lead * (a.speed || 0), x = a.x + Math.cos(a.heading) * (a.state === 'on' ? 0 : l), y = a.y + Math.sin(a.heading) * (a.state === 'on' ? 0 : l), falls = a.state === 'falling', on = b.map.inside(x, y);
       if (smokes(a)) for (let n = dt * (falls ? 50 : 26) + Math.random(); n >= 1; n--) this.puff(x - Math.cos(a.heading) * 2 + rnd(-0.7, 0.7), y - Math.sin(a.heading) * 2 + rnd(-0.7, 0.7), Math.random() < 0.8 ? DARK : ASH, 1.1, rnd(2.4, falls ? 4.6 : 3.6), rnd(1.6, falls ? 3.8 : 3), 0.85, { wind: 1.4 });
-      if (falls && Math.random() < dt * 30) this.add('light', x + rnd(-1, 1), y + rnd(-1, 1), { spr: glow('fire'), r0: rnd(1.4, 2.4), r1: 0.8, life: rnd(0.2, 0.45), a: 0.9, layer: 'glow' });
+      if (falls && Math.random() < dt * 30) this.add('light', x + rnd(-1, 1), y + rnd(-1, 1), { spr: glow('flame' + ((Math.random() * 4) | 0)), r0: rnd(1.4, 2.4), r1: 0.8, life: rnd(0.2, 0.45), a: 0.9, layer: 'glow' });
       if (a.kind === 'jet') { if (!falls) for (const s of [-1, 1]) this.puff(x - Math.cos(a.heading) * 5 - Math.sin(a.heading) * s * 5, y - Math.sin(a.heading) * 5 + Math.cos(a.heading) * s * 5, WHITE, 0.35, 1.1, 0.8, 0.3, { wind: 0 }); continue; }
       if (!on || falls) continue; const d = dustAt(b.map, x, y); if (b.map.buildingAt(x, y) >= 0) continue; // over a roof there is nothing to blow away
       for (let n = dt * (d.hard ? 7 : 20) + Math.random(); n >= 1; n--) { const q = rnd(TAU), r = rnd(3, 7), v = rnd(5, 10); this.puff(x + Math.cos(q) * r, y + Math.sin(q) * r, d.color, 0.5, rnd(1.5, 2.7), rnd(0.7, 1.5), d.hard ? 0.16 : d.water ? 0.3 : 0.3, { vx: Math.cos(q) * v, vy: Math.sin(q) * v, drag: 1.8, layer: 'ground' }); }
@@ -497,7 +459,7 @@ export class Effects {
       H = ctx.canvas ? ctx.canvas.height / t : 900, { ox, oy, scale } = xf, base = ctx.globalAlpha;
     const v = this.view = { x0: -ox / scale, y0: -oy / scale, x1: (W - ox) / scale, y1: (H - oy) / scale, scale };
     ctx.save();
-    if (layer === 'ground') this.drawCases(ctx, xf, base);
+    if (layer === 'ground') { this.drawShades(ctx, xf, base); this.drawCases(ctx, xf, base); }
     let area = 0; const air = layer === 'air', hurry = 1 + this.thin; // under a barrage close by the old smoke goes first, so the picture keeps its pace
     // Smoke has no edges anybody could miss. When it covers the screen once over it is painted at half the size, a quarter of the work, and laid over the picture in one go.
     const sheet = air && this.area > (this.soft && this.soft.on ? 0.5 : 0.8) ? this.sheet(W, H) : null; if (air && this.soft) this.soft.on = !!sheet;
@@ -506,7 +468,7 @@ export class Effects {
       if (sheet) { for (const p of this.live) if (p.kind === 'puff' && p.layer === 'air' && p.age >= 0) area += this.drawPuff(sheet, p, xf, 1, hurry, W, H); ctx.globalAlpha = base; ctx.drawImage(this.soft.cv, 0, 0, W, H); }
       this.drawShells(ctx, xf, base);
     }
-    if (layer === 'glow') { ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round'; }
+    if (layer === 'glow') { ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round'; this.drawFires(ctx, xf, base); }
     for (const p of this.live) {
       if (p.layer !== layer || p.age < 0) continue; if (p.kind === 'puff') { if (!sheet) area += this.drawPuff(ctx, p, xf, base, hurry, W, H); continue; }
       const u = p.age / p.life, x = ox + p.x * scale, y = oy + p.y * scale;
@@ -519,7 +481,7 @@ export class Effects {
       if (p.kind === 'hint') { // laid over the picture and not added to it: red light on green grass would come out yellow
         const q = clamp(r, 5, p.r0 > 1.5 ? 16 : 12); ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = base * p.a * (1 - u * u); ctx.drawImage(p.spr, x - q, y - q, q * 2, q * 2); ctx.globalCompositeOperation = 'lighter';
       }
-      else if (p.kind === 'light') { ctx.globalAlpha = base * p.a * (1 - u); ctx.drawImage(p.spr, x - r, y - r, r * 2, r * 2); }
+      else if (p.kind === 'light') { ctx.globalAlpha = base * p.a * (1 - u); if (p.ang) this.turned(ctx, p.spr, x, y, r, p.ang); else ctx.drawImage(p.spr, x - r, y - r, r * 2, r * 2); }
       else if (p.kind === 'muzzle') {
         const q = Math.max(r, 5); ctx.globalAlpha = base * (1 - u * 0.6); ctx.save(); ctx.translate(x, y); ctx.rotate(p.ang);
         ctx.drawImage(p.spr, -q, -q, q * 2, q * 2); ctx.restore();
@@ -528,10 +490,8 @@ export class Effects {
         ctx.globalAlpha = base * p.a * (1 - u); ctx.strokeStyle = 'rgb(255,214,130)'; ctx.lineWidth = Math.max(0.8, scale * 0.05); ctx.beginPath();
         ctx.moveTo(x, y); ctx.lineTo(x - p.vx * 0.03 * scale, y - p.vy * 0.03 * scale); ctx.stroke();
       }
-      else if (p.kind === 'ring') {
-        ctx.globalAlpha = base * p.a * (1 - u); ctx.strokeStyle = 'rgb(240,232,214)'; ctx.lineWidth = Math.max(1, scale * 0.35 * (1 - u));
-        ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke();
-      }
+      else if (p.kind === 'ring') { ctx.globalAlpha = base * p.a * (1 - u); ctx.drawImage(p.spr, x - r, y - r, r * 2, r * 2); }
+      else if (p.kind === 'burst') { ctx.globalAlpha = base * p.a * (1 - u * u); this.turned(ctx, p.spr, x, y, r, p.ang); }
       else if (p.kind === 'chunk' || p.kind === 'case')
         this.drawBit(ctx, p, x, y, scale, base * (p.kind === 'chunk' && p.z <= 0 ? clamp((p.life - p.age) / 0.7, 0, 1) : 1));
     }
@@ -548,13 +508,14 @@ export class Effects {
     const w = Math.ceil(W / 2), h = Math.ceil(H / 2); if (!this.soft || this.soft.cv.width !== w || this.soft.cv.height !== h) { const cv = makeCanvas(w, h); this.soft = { cv, c: cv.getContext('2d'), on: false }; }
     const { c } = this.soft; c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.clearRect(0, 0, w, h); c.setTransform(w / W, 0, 0, h / H, 0, 0); return c;
   }
+  turned(ctx, pic, x, y, r, a) { ctx.save(); ctx.translate(x, y); ctx.rotate(a); ctx.drawImage(pic, -r, -r, r * 2, r * 2); ctx.restore(); }
   drawBit(ctx, p, x, y, scale, a) {
     const s = p.r0 * scale; if (s < 0.5) return; const up = p.z * scale * 0.35;
     if (p.z > 0.1) {
       ctx.globalAlpha = a * 0.25; ctx.fillStyle = 'rgb(12,12,10)'; ctx.fillRect(x + p.z * scale * 0.2 - s / 2, y + p.z * scale * 0.25 - s / 2, s, s);
     }
     ctx.globalAlpha = a; ctx.fillStyle = `rgb(${p.rgb})`; ctx.save(); ctx.translate(x, y - up); ctx.rotate(p.ang + p.age * 9 * (p.z > 0 ? 1 : 0));
-    ctx.fillRect(-s, -s * 0.5, s * 2, p.kind === 'case' ? s * 0.8 : s * 1.3); ctx.restore();
+    ctx.fillRect(-s, -s * 0.5, s * 2, p.kind === 'case' ? s * 0.8 : s * 1.3); if (p.kind === 'chunk' && s > 1.2) { ctx.fillStyle = 'rgba(255,236,200,0.22)'; ctx.fillRect(-s, -s * 0.5, s * 1.3, s * 0.6); } ctx.restore();
   }
   drawCases(ctx, xf, base) {
     if (xf.scale < 7) return; const v = this.view, s = xf.scale; ctx.globalAlpha = base * 0.85;
@@ -583,25 +544,43 @@ export class Effects {
       ctx.lineTo(x(from), y(from)); ctx.stroke();
     }
   }
-  // The smoke a rocket leaves behind on its way in: drawn out while it flies (len seconds), then it widens and thins.
+  // The smoke a rocket leaves behind on its way in: one long picture, uncovered while it flies (len seconds), then it widens and thins. The side in the sun stays up.
   drawRope(ctx, p, xf, base) {
-    const s = xf.scale, head = Math.min(1, p.age / p.len), old = clamp((p.age - p.len) / (p.life - p.len), 0, 1), X = q => xf.ox + (p.x1 + (p.x - p.x1) * (1 - q)) * s, Y = q => xf.oy + (p.y1 + (p.y - p.y1) * (1 - q)) * s; ctx.lineCap = 'round'; ctx.strokeStyle = 'rgb(226,224,216)';
-    for (const [from, to, k] of [[0.25, 0.6, 0.4], [0.5, 0.85, 0.7], [0.75, 1, 1]]) { if (from >= head) break; ctx.globalAlpha = base * p.a * k * (1 - old); ctx.lineWidth = Math.max(1.2, lerp(p.r0, p.r1, old) * s * (0.6 + 0.4 * k)); ctx.beginPath(); ctx.moveTo(X(from), Y(from)); ctx.lineTo(X(Math.min(head, to)), Y(Math.min(head, to))); ctx.stroke(); }
+    const s = xf.scale, head = Math.min(1, p.age / p.len), old = clamp((p.age - p.len) / (p.life - p.len), 0, 1), l = Math.hypot(p.x1 - p.x, p.y1 - p.y) * s, h = Math.max(1.6, lerp(p.r0, p.r1, Math.sqrt(old)) * s), W = p.spr.width, w = Math.max(1, Math.round(W * head)); // the thick end is the end that has landed
+    ctx.save(); ctx.translate(xf.ox + p.x1 * s, xf.oy + p.y1 * s); ctx.rotate(p.ang); if (Math.cos(p.ang) < 0) ctx.scale(1, -1); ctx.globalAlpha = base * p.a * (1 - old) ** 1.3; ctx.drawImage(p.spr, W - w, 0, w, p.spr.height, -l, -h, l * head, h * 2); ctx.restore();
   }
   drawComet(ctx, p, xf, base, u) {
-    const s = xf.scale, x = xf.ox + lerp(p.x, p.x1, u) * s, y = xf.oy + lerp(p.y, p.y1, u) * s, l = Math.max(9, 3.4 * s), r = Math.max(4.5, 0.95 * s); ctx.lineCap = 'round'; ctx.strokeStyle = 'rgb(255,206,128)'; ctx.globalAlpha = base * 0.85; ctx.lineWidth = Math.max(1.6, s * 0.3);
-    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - Math.cos(p.ang) * l, y - Math.sin(p.ang) * l); ctx.stroke(); ctx.globalAlpha = base; ctx.drawImage(glow('core'), x - r, y - r, r * 2, r * 2);
+    const s = xf.scale, x = xf.ox + lerp(p.x, p.x1, u) * s, y = xf.oy + lerp(p.y, p.y1, u) * s, l = Math.max(16, 7 * s), h = Math.max(3.2, 0.8 * s), r = Math.max(6, 2.4 * s);
+    ctx.globalAlpha = base * 0.7; ctx.drawImage(glow('light'), x - r, y - r, r * 2, r * 2); ctx.save(); ctx.translate(x, y); ctx.rotate(p.ang); ctx.globalAlpha = base; ctx.drawImage(glow('comet'), -l * 0.94, -h, l, h * 2); ctx.restore();
+  }
+  // What burns: tongues that change ten times a second, and the light they throw on the ground, which is most of what you see of it at night.
+  drawFires(ctx, xf, base) {
+    const b = this.battle, v = this.view, s = xf.scale; if (!b) return;
+    for (const f of this.fires.values()) {
+      const left = f.until - (b.time || 0), far = f.size * 9; if (f.x + far < v.x0 || f.x - far > v.x1 || f.y + far < v.y0 || f.y - far > v.y1) continue; const x = xf.ox + f.x * s, y = xf.oy + f.y * s, n = Math.floor(this.time * 11 + f.x), wave = 0.86 + 0.14 * Math.sin(this.time * 9 + f.x) * Math.sin(this.time * 5.3), dark = this.sun.night;
+      if (left <= 0) { const r = f.size * 1.1 * s; ctx.globalAlpha = base * clamp(1 + left / EMBERS, 0, 1) * (0.1 + 0.3 * dark) * wave; ctx.drawImage(glow('light'), x - r, y - r, r * 2, r * 2); continue; }
+      const q = f.size * clamp(left / 25, 0.35, 1), g = q * (3.2 + 4.2 * dark) * wave * s; ctx.globalAlpha = base * (0.22 + 0.42 * dark) * wave; ctx.drawImage(glow('light'), x - g, y - g, g * 2, g * 2);
+      for (let k = 0; k < (f.size > 1 ? 3 : 1); k++) { const a = k * 2.1 + f.x, r = q * (k ? 0.7 : 1.15) * (0.85 + 0.3 * (((n + k * 5) * 7) % 5) / 5) * s, o = k ? q * 0.5 * s : 0; ctx.globalAlpha = base * 0.85; this.turned(ctx, glow('flame' + ((n + k) & 3)), x + Math.cos(a) * o, y + Math.sin(a) * o, r, blow(b) + ((n * 3 + k * 5) % 7 - 3) * 0.13); }
+    }
+  }
+  // Large clouds throw a soft shadow. Not when smoke lies over the whole screen: then there is no sun to see, and no time either.
+  // With a sky full of smoke most of the small clouds throw none: nobody can tell their shadows apart.
+  drawShades(ctx, xf, base) {
+    if (this.area > 1 || this.sun.night > 0.6) return; const v = this.view, s = xf.scale, L = this.sun, many = clamp(1.4 - this.live.length / 500, 0.3, 1); let n = 0; const one = (x, y, r, a, k) => { const X = x + L.x * L.len * (1 + r * 0.45), Y = y + L.y * L.len * (1 + r * 0.45); if (X + r < v.x0 || X - r > v.x1 || Y + r < v.y0 || Y - r > v.y1) return; n++; ctx.globalAlpha = base * a * L.shade; ctx.drawImage(cloud(SHADE, k & 3), xf.ox + (X - r) * s, xf.oy + (Y - r) * s, r * 2 * s, r * 2 * s); };
+    for (const p of this.live) { if (n >= SHADES) return; if (p.life * 97 % 1 > many || p.kind !== 'puff' || p.layer !== 'air' || p.haze || p.r1 < 2.5 || p.age < 0) continue; const u = p.age / p.life, r = p.r0 + (p.r1 - p.r0) * (1 - (1 - u) * (1 - u)); if (r > 1.2) one(p.x, p.y, r, p.a * (1 - u ** 1.4) * 0.7, p.x | 0); }
+    for (let i = 0; i < this.cells.length && n < SHADES; i += Math.max(1, Math.ceil(this.cells.length / SHADES))) { const k = this.cells[i], d = this.field[k]; if (d > 0.1) one((k % this.fw + 0.5) * CELL, (((k / this.fw) | 0) + 0.5) * CELL, 3.6, Math.min(0.8, d) * 0.6, k); }
   }
   drawSmoke(ctx, xf, base) {
     this.veil = 0; if (!this.cells.length) return;
-    const v = this.view, s = xf.scale, count = this.cells.length, many = count > 900, most = count > 2600, pics = [0, 1, 2].map(i => cloud(WHITE, i)), t = this.time;
+    const v = this.view, s = xf.scale, count = this.cells.length, many = count > 900, most = count > 2600, pics = SCREEN.map(c => [0, 1, 2, 3].map(i => cloud(c, i, CALM))), t = this.time, F = this.field, sun = 2 * this.fw + (this.sun.x > 0 ? 1 : -1);
     for (const k of this.cells) {
       const d = this.field[k]; if (d < 0.03) continue; const cx = k % this.fw, cy = (k / this.fw) | 0; if (most ? (cx & 1) || (cy & 1) : many && (cx + cy) & 1) continue;
       const h1 = Math.sin(k * 12.9898) * 43758.5453, j = h1 - Math.floor(h1), a = t * (0.35 + j * 0.4) + k,
         r = (most ? 4.7 : many ? 3.5 : 2.7) + j * 1.1 + Math.sin(a * 0.7) * 0.3, x = (cx + 0.5) * CELL + Math.cos(a) * 0.7 + (j - 0.5),
         y = (cy + 0.5) * CELL + Math.sin(a * 0.8) * 0.7;
       if (x + r < v.x0 || x - r > v.x1 || y + r < v.y0 || y - r > v.y1) continue; ctx.globalAlpha = base * Math.min(0.8, d * 0.78);
-      ctx.drawImage(pics[k % 3], xf.ox + (x - r) * s, xf.oy + (y - r) * s, r * 2 * s, r * 2 * s); this.veil += 4 * r * r * s * s;
+      const edge = 0.06 + j * 0.3, pic = pics[(F[k - sun] || 0) < edge ? 0 : (F[k + sun] || 0) < edge ? 2 : 1][(j * 977) & 3]; ctx.drawImage(pic, // the side of the sun, the middle, the side in the shade
+         xf.ox + (x - r) * s, xf.oy + (y - r) * s, r * 2 * s, r * 2 * s); this.veil += 4 * r * r * s * s;
     }
   }
   drawShells(ctx, xf, base) {
@@ -628,7 +607,7 @@ export class Effects {
     }
   }
 }
-const wind = b => b.wind || { x: 0.5, y: 0.15 };
+const wind = b => b.wind || { x: 0.5, y: 0.15 }, blow = b => Math.atan2(wind(b).y, wind(b).x) || 0.01;
 
 // ---------- replay ----------
 // Drawn from the age of the event alone, so scrubbing back and forth always shows the same picture.
@@ -648,7 +627,7 @@ export function drawReplayFires(ctx, xf, wrecks, time) {
   const s = xf.scale, base = ctx.globalAlpha; ctx.save();
   for (const w of wrecks) {
     const big = w.type === 'truck' ? 1.8 : 1, x = xf.ox + w.x * s, y = xf.oy + w.y * s, f = (0.9 + 0.25 * Math.sin(time * 9 + w.x)) * s * big; ctx.globalAlpha = base * 0.7; // a truck burns with its load
-    ctx.drawImage(glow('fire'), x - f, y - f, f * 2, f * 2);
+    ctx.drawImage(glow('flame' + (Math.floor(time * 11 + w.x) & 3)), x - f, y - f, f * 2, f * 2);
     for (let i = 0; i < 5; i++) {
       const u = (time * 0.28 + i / 5) % 1, r = (0.7 + 2.3 * u) * s * big, px = x + u * 3.4 * s, py = y + (Math.sin(i * 2.4) * 0.5 - u * 0.4) * s;
       ctx.globalAlpha = base * 0.5 * Math.min(1, u * 6) * (1 - u); ctx.drawImage(cloud(DARK, i % 3), px - r, py - r, r * 2, r * 2);

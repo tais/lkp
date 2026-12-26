@@ -121,7 +121,8 @@ function sampleMap(kind = 'village', biome = 'temperate') {
     { type: 'river', pts: [[0, 59], [96, 59]], width: 6 }];
   return m;
 }
-const settle = t => { let n = 0; while (!t.ready) { t.update(20, null, 1); assert.ok(n++ < 5000, 'terrain never finished'); } return t; };
+// quick: whatever this computer is worth. A busy one counts as slow, and paints in another way than `puts` counts.
+const settle = (t, quick) => { let n = 0; while (!t.ready) { if (quick) t.pace = 0; t.update(20, null, 1); assert.ok(n++ < 5000, 'terrain never finished'); } return t; };
 
 // A battle object in the shape of the contract, with every state the drawing code can meet.
 function sampleBattle(map = sampleMap()) {
@@ -270,7 +271,7 @@ test('terrain paints every kind and biome in slices, with a picture from the fir
 
 test('damage repaints a patch, and damage nobody can see stays off the map until somebody can', () => {
   const map = sampleMap(); let eyes = false;
-  const t = settle(new Terrain(map, { hour: 10 }, { canSee: x => x < 40 || eyes })), v = { x0: 0, y0: 0, x1: 96, y1: 64 }, spin = () => {
+  const t = settle(new Terrain(map, { hour: 10 }, { canSee: x => x < 40 || eyes }), true), v = { x0: 0, y0: 0, x1: 96, y1: 64 }, spin = () => {
     for (let i = 0; i < 60; i++) t.update(10, v, 15);
   };
   spin(); const before = t.base.puts; map.set(29, 4, T.RUBBLE); map.set(30, 5, T.CRATER); map.set(60, 9, T.RUBBLE); map.set(30, 40, T.DIRT); spin();
@@ -504,7 +505,7 @@ test('the replay shows the ground of the chosen moment, forwards and backwards',
     b.time = k / 10; if (k === 30) { m.set(29, 4, T.RUBBLE); m.set(26, 40, T.DIRT); b.events.push({ t: 'explosion', x: 29, y: 4, r: 6, kind: 'he', time: 3 }); }
     if (k === 60) { m.set(tree % m.w, (tree / m.w) | 0, T.BUSH); m.set(29, 46, T.DIRT); b.events.push({ t: 'casualty', x: 60, y: 30, fatal: true, time: 6 }); } b.recorder.capture();
   }
-  view.drawReplay(c, xf, sampleReplay(b.recorder, 10), {}); settle(view.terrain);
+  view.drawReplay(c, xf, sampleReplay(b.recorder, 10), {}); settle(view.terrain, true);
   const show = t => { let n = 0; do view.drawReplay(c, xf, sampleReplay(b.recorder, t), {}); while ((view.terrain.redo.size || view.terrain.unlit.size || view.terrain.jobs.length) && n++ < 4000); return view.terrain; };
   const marks = t => { let n = 0; const D = t.drawDecal; t.drawDecal = () => { n++; }; t.details(screen(), 0, 0, m.w, m.h, 8); t.drawDecal = D; return n; };
   const t = show(10); assert.deepEqual(t.known, m.tiles); assert.equal(marks(t), 2); assert.ok(!t.trees.has(tree)); const puts = t.base.puts;

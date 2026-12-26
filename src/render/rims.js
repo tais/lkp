@@ -51,13 +51,10 @@ export class PlainBank extends SpriteBank {
     for (const [c, px] of [[this.dark, 0.9], [this.color, 0.1]]) { const p = new Pen(g); p.sil = c; p.grow = px * this.dpr / ppm; draw(p, 0, 0); } g.restore();
   }
 }
-// The figures themselves with a second thin coat of paint added to the first. Their clothes are dark, and from far away a
+// The figures themselves with a thin coat of light over the clothes. They are dark, and from far away a
 // dark man is a hole in the ground. Painted once and kept, so it costs nothing in a frame.
 export class LightBank extends SpriteBank {
-  render(g, cx, cy, ppm, angle, lift, draw, clipW, line) {
-    super.render(g, cx, cy, ppm, angle, lift, draw, clipW, line); const c = Math.cos(angle), s = Math.sin(angle), L = this.light;
-    g.save(); g.beginPath(); g.rect(cx - clipW / 2, cy - clipW / 2, clipW, clipW); g.clip(); g.translate(cx, cy); g.rotate(angle); g.scale(ppm, ppm); g.globalCompositeOperation = 'lighter'; g.globalAlpha = 0.25; draw(new Pen(g), -(L.x * c + L.y * s), L.x * s - L.y * c); g.restore();
-  }
+  render(g, cx, cy, ppm, angle, lift, draw, clipW, o) { super.render(g, cx, cy, ppm, angle, lift, draw, clipW, { ...o, wash: `rgba(255,196,132,${ppm < 14 ? 0.22 : 0.16})` }); }
 }
 
 // People who are not in sight. From above a man is a dot, and from far away a red dot is nobody. So whoever is only

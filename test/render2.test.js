@@ -22,6 +22,7 @@ const { Terrain, daylight, battleHour, keepOpening } = await import('../src/rend
 const { Effects, scorchOf } = await import('../src/render/effects.js');
 const { BattleView } = await import('../src/render/battleView.js');
 const { SpriteBank } = await import('../src/render/sprites.js');
+const { KIT } = await import('../src/render/men.js');
 const { RegionView } = await import('../src/render/regionView.js');
 const { battleStatus } = await import('../src/render/worldView.js');
 const { BattleMap } = await import('../src/tactical/map.js');
@@ -77,9 +78,9 @@ test('incoming shells are a loose red note until they land, our own are not', ()
 test('living, wounded and dead men are drawn in different clothes', () => {
   const paint = pose => { const bank = new SpriteBank(daylight(12)), c = new FakeCanvas().getContext('2d'); bank.begin(); bank.soldier(c, 10, 10, 0, 16, 1, 'blue', 'rifle', pose, 0);
     const g = [...bank.items.values()][0].g, inks = new Set(g.calls.filter(q => q[0] === 'fill' || q[0] === 'stroke').map(q => (q[0] === 'fill' ? q[2].fillStyle : q[2].strokeStyle))); return s => inks.has(s); };
-  const band = '#4d8fd6', cloth = '#8f9fab', dressing = '#efeadb', alive = paint('prone'), down = paint('down');
-  assert.ok(alive(band) && alive(cloth) && !alive(dressing)); assert.ok(!down(band) && !down(cloth) && down(dressing));
-  for (const n of [0, 1, 2]) { const dead = paint('dead' + n); assert.ok(!dead(band) && !dead(cloth) && !dead(dressing)); assert.ok(dead('rgba(78,18,13,0.75)'), 'blood under him'); }
+  const { helmet, cloth } = KIT.blue[0], dressing = '#efeadb', alive = paint('prone'), down = paint('down');
+  assert.ok(alive(helmet) && alive(cloth) && !alive(dressing)); assert.ok(!down(helmet) && !down(cloth) && down(dressing));
+  for (const n of [0, 1, 2]) { const dead = paint('dead' + n); assert.ok(!dead(helmet) && !dead(cloth) && !dead(dressing)); assert.ok(dead('rgba(78,18,13,0.75)'), 'blood under him'); }
 });
 test('the box of a team is around the men who can still fight', () => {
   const b = battle(), { bv } = picture(b), wide = bv.box(b.squads[0]); b.soldier('a2').state = 'down'; b.soldier('a2').x = 60; b.time += 0.1;

@@ -90,8 +90,13 @@ export class BattleView {
       return Math.abs(dx * c + dy * s) < S.half + 0.6 && Math.abs(dy * c - dx * s) < S.gauge + 1;
     });
     this.terrain = new Terrain(b.map, this.spec, { canSee: b.visAt ? (x, y) => b.visAt(x, y) : null, isHull: hull, tiles: keepOpening(b.map) });
-    this.bank = new SpriteBank(this.terrain.light); this.skies = new Skies(this.terrain.light); this.warm = warmEffects(b.map);
+    this.bank = new SpriteBank(this.terrain.light, { mud: this.terrain.pal.soil }); this.skies = new Skies(this.terrain.light); this.warm = warmEffects(b.map, this.terrain.light);
   }
+
+  // Paints the ground before anybody looks, for ms of this frame. False when there is nothing left to do.
+  ahead(ms) { if (this.disposed) return false; this.open(); const t = this.terrain; if (t.ready) return false; t.update(ms - 6, null, 1); return true; }
+  // Nobody is going to look after all: the paintings go, and are made again on the first look.
+  shut() { if (this.disposed || !this.terrain) return; this.terrain.dispose(); this.bank.dispose(); this.skies.dispose(); this.terrain = this.bank = this.skies = this.warm = null; }
 
   // ---------- frame set-up ----------
   begin(ctx, xf, view, dt) {
@@ -194,28 +199,28 @@ export class BattleView {
   }
 
   // ---------- units ----------
-  drawMan(ctx, s, m, a) {
+  // bare: once more over crowns, smoke or the night, where his shadow does not fall.
+  // look: what he wears is found out once. The copies of the dead and those of the replay know no more than his name.
+  drawMan(ctx, s, m, a, bare = false) {
+    const all = this.looks ||= new Map(); let look = all.get(s.id); if (look === undefined) { const b = this.battle, q = s.side === 'blue' && (b.squads || []).find(p => p.side === 'blue' && p.id === s.squadId); all.set(s.id, look = variantOf((s.xp === undefined && b.soldier && b.soldier(s.id)) || s, q && q.type)); }
     const time = this.battle.time || 0;
     const dead = s.state === 'dead', foe = !dead && s.side === 'red' && m.now; ctx.globalAlpha = this.base * a;
     (foe ? this.foes.coat : this.bank).soldier(ctx, this.X(m.x), this.Y(m.y), m.a, dead ? this.man : foe ? this.foes.size * this.foes.pop(m) : this.figure, this.dpr, s.side, gunOf(s), poseOf(s, m.gait, m.speed, time),
-      variantOf(s), !dead && this.boost > 0.5);
+      look, !dead && this.boost > 0.5, bare);
   }
-  drawCar(ctx, c, m, a) {
+  drawCar(ctx, c, m, a, bare = false) {
     ctx.globalAlpha = this.base * a; const x = this.X(m.x), y = this.Y(m.y);
-    this.bank.vehicle(ctx, x, y, m.a, m.e, this.car, this.dpr, c.side, c.type, c.state, Math.abs(seedOf(c.id)));
-    if (this.car > 9 && m.speed > 0.4 && (c.type === 'tank' || c.type === 'ifv') && c.state === 'ok') {         // links running along the tracks
-      const S = VEHICLE_SHAPE[c.type], p = (m.gait % 0.4) / 0.4 * 0.4, L = c.type === 'tank' ? 3.5 : 2.9; ctx.save(); ctx.translate(x, y);
-      ctx.rotate(m.a); ctx.scale(this.car, this.car); ctx.strokeStyle = 'rgba(190,186,170,0.28)'; ctx.lineWidth = 0.07; ctx.beginPath();
-      for (const k of [-1, 1])
-        for (let q = L - p; q > L - 0.9; q -= 0.4)
-          for (const e of [q, q - 2 * L + 0.9]) { ctx.moveTo(e, k * (S.gauge - 0.25)); ctx.lineTo(e, k * (S.gauge + 0.28)); }
+    this.bank.vehicle(ctx, x, y, m.a, m.e, this.car, this.dpr, c.side, c.type, c.state, Math.abs(seedOf(c.id)), bare);
+    const S = VEHICLE_SHAPE[c.type]; if (this.car > 9 && m.speed > 0.4 && S && S.front && c.state === 'ok') {                                // links that run over the front wheels
+      const p = m.gait % 0.4, L = S.front; ctx.save(); ctx.translate(x, y); ctx.rotate(m.a); ctx.scale(this.car, this.car); ctx.strokeStyle = 'rgba(190,186,170,0.3)'; ctx.lineWidth = 0.06; ctx.beginPath();
+      for (const k of [-1, 1]) for (let q = L - p; q > L - 0.62; q -= 0.4) { ctx.moveTo(q, k * (S.gauge - 0.24)); ctx.lineTo(q, k * (S.gauge + 0.26)); }
       ctx.stroke(); ctx.restore();
     }
   }
   // The search radar of an air defence vehicle keeps turning. It is what you know it by, in a street full of armour.
   radar(ctx, c, m, a, time) {
-    if (c.type !== 'aa' || c.state === 'destroyed' || c.state === 'abandoned') return; const S = VEHICLE_SHAPE.aa, at = S.radar[c.side] ?? S.radar.blue, s = this.car, px = this.X(m.x) + (Math.cos(m.a) * S.pivot + Math.cos(m.e) * at) * s, py = this.Y(m.y) + (Math.sin(m.a) * S.pivot + Math.sin(m.e) * at) * s, q = time * 3.4, dx = Math.cos(q) * s * 1.05, dy = Math.sin(q) * s * 1.05;
-    ctx.save(); ctx.globalAlpha = this.base * a; ctx.lineCap = 'butt'; for (const [w, col] of [[0.5, '#15160f'], [0.3, c.side === 'red' ? '#b79b67' : '#cdd4c4']]) { ctx.strokeStyle = col; ctx.lineWidth = Math.max(1.2, w * s); ctx.beginPath(); ctx.moveTo(px - dx, py - dy); ctx.lineTo(px + dx, py + dy); ctx.stroke(); } ctx.restore();
+    if (c.type !== 'aa' || c.state === 'destroyed' || c.state === 'abandoned') return; const S = VEHICLE_SHAPE.aa, at = S.radar[c.side] ?? S.radar.blue, s = this.car, px = this.X(m.x) + (Math.cos(m.a) * S.pivot + Math.cos(m.e) * at) * s, py = this.Y(m.y) + (Math.sin(m.a) * S.pivot + Math.sin(m.e) * at) * s, q = time * 3.4;
+    ctx.globalAlpha = this.base * a; this.bank.radar(ctx, px, py, q, s, this.dpr, c.side);
   }
   // What came down, on the ground or on the roof it fell on.
   crashed(ctx, onRoof, before = Infinity) {
@@ -278,10 +283,10 @@ export class BattleView {
       for (let j = -2; j <= 2 && !hidden; j++)
         for (let i = -2; i <= 2; i++)
           if (x + i >= 0 && y + j >= 0 && x + i < w && y + j < map.h && known[(y + j) * w + x + i] === T.TREE) { hidden = true; break; }
-      const foe = s.side === 'red' && m.now; if (!hidden && foe && s.state !== 'down' && this.dusty(m)) { this.drawMan(ctx, s, m, 0.75 * m.alpha); this.foes.rim(ctx, s, m, false, 0.85 * m.alpha); continue; }
-      if (!hidden) continue; this.drawMan(ctx, s, m, (foe ? 0.85 : 0.5) * m.alpha); if (foe) this.foes.rim(ctx, s, m, false, 0.9 * m.alpha);
+      const foe = s.side === 'red' && m.now; if (!hidden && foe && s.state !== 'down' && this.dusty(m)) { this.drawMan(ctx, s, m, 0.75 * m.alpha, true); this.foes.rim(ctx, s, m, false, 0.85 * m.alpha); continue; }
+      if (!hidden) continue; this.drawMan(ctx, s, m, (foe ? 0.85 : 0.5) * m.alpha, true); if (foe) this.foes.rim(ctx, s, m, false, 0.9 * m.alpha);
     }
-    for (const { c, m } of this.cars) if (map.inside(m.x, m.y) && map.smoke[map.idx(m.x, m.y)] > 0.18) { this.drawCar(ctx, c, m, 0.4 * m.alpha); if (c.side === 'red' && m.now) this.foes.rim(ctx, c, m, true, 0.9 * m.alpha); }
+    for (const { c, m } of this.cars) if (map.inside(m.x, m.y) && map.smoke[map.idx(m.x, m.y)] > 0.18) { this.drawCar(ctx, c, m, 0.4 * m.alpha, true); if (c.side === 'red' && m.now) this.foes.rim(ctx, c, m, true, 0.9 * m.alpha); }
   }
   field(ctx, view, dt, fx, open, now) { // ground to roofs, in painting order. now: battle time
     const { terrain: t, xf, v, dpr } = this, see = 1 - this.symbols;
@@ -323,8 +328,8 @@ export class BattleView {
   // At night people would sink into the blue. A second, thin coat after the tint keeps them readable.
   nightEyes(ctx) {
     const n = this.sky.night; if (n < 0.25 || this.symbols > 0.5) return; this.foes.night(ctx);
-    for (const { s, m } of this.men) { const foe = s.side === 'red' && m.now; this.drawMan(ctx, s, m, (s.state === 'down' ? 0.2 : foe ? 0.7 : 0.42) * n * m.alpha); if (foe) this.foes.rim(ctx, s, m, false, Math.min(1, 1.2 * n) * m.alpha); }
-    for (const { c, m } of this.cars) { this.drawCar(ctx, c, m, (c.side === 'red' ? 0.7 : 0.3) * n * m.alpha); if (c.side === 'red' && m.now) this.foes.rim(ctx, c, m, true, Math.min(1, 1.2 * n) * m.alpha); }
+    for (const { s, m } of this.men) { const foe = s.side === 'red' && m.now; this.drawMan(ctx, s, m, (s.state === 'down' ? 0.2 : foe ? 0.7 : 0.42) * n * m.alpha, true); if (foe) this.foes.rim(ctx, s, m, false, Math.min(1, 1.2 * n) * m.alpha); }
+    for (const { c, m } of this.cars) { this.drawCar(ctx, c, m, (c.side === 'red' ? 0.7 : 0.42) * n * m.alpha, true); if (c.side === 'red' && m.now) this.foes.rim(ctx, c, m, true, Math.min(1, 1.2 * n) * m.alpha); }
   }
 
   // ---------- printed marks on the ground ----------
@@ -671,7 +676,7 @@ export class BattleView {
     const t = this.terrain;
     ctx.save(); this.lightAt(b.time || 0); this.track(dt);
     if (fx && fx.marks.length) { for (const d of fx.marks) t.addDecal(d); fx.marks.length = 0; }
-    t.update(!t.ready && (b.phase === 'deploy' || view.planning) ? 16 : 3.5, this.v, xf.scale * this.dpr); if (this.warm && t.ready && this.warm.next().done) this.warm = null; // while nobody moves, the first coat of paint may take more of a frame
+    const still = this.at === xf.scale; this.at = xf.scale; t.update(!t.ready && still && (b.phase === 'deploy' || view.planning) ? 16 : 3.5, this.v, xf.scale * this.dpr); if (this.warm && t.ready && this.warm.next().done) this.warm = null; // while nothing moves, the camera neither, the first coat of paint may take more of a frame
     const now = b.time || 0, beat = now + Math.min(0.1, this.since), fly = this.skies.list.length > 0, night = this.sky.night; if (this.dug) this.dug.look(dt, t.known); this.stores.look(this);
     this.field(ctx, view, dt, fx, this.openRoofs(view), now); ctx.globalAlpha = this.base; if (fly) this.skies.shadows(ctx, xf, this.dpr, beat, night);
     if (fx) { ctx.globalAlpha = this.base; fx.draw(ctx, xf, 'air'); }

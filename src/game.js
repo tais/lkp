@@ -14,7 +14,7 @@ import { BattleView } from './render/battleView.js';
 import { Effects } from './render/effects.js';
 import { drawColumns, drawNewcomers, drawGuns, isNew } from './render/arrivals.js';
 import { drawNotes, NOTE_LIFE } from './render/notes.js';
-import { battleHour } from './render/terrain.js';
+import { battleHour, warmGround } from './render/terrain.js';
 import { droneShot, skyCues, undecided } from './render/skyLayer.js';
 import { goal, timing } from './world/together.js';
 import { createMission, missionOptions } from './world/mission.js';
@@ -105,7 +105,7 @@ export class Game {
     this.ui = new UI(uiRoot, this.actions());
     this.input = new Input(canvas, this.handlers(), { edgePan: this.settings.edgePan, panels: uiRoot });
     this.audio.setVolume?.(this.settings.volume); this.audio.setMuted(this.settings.muted);
-    this.last = 0; this.bare = false; this.saveIn = SAVE_EVERY; this.busyAt = this.begunAt = this.movedAt = -1; this.slide = null;
+    this.last = 0; this.bare = false; this.warming = warmGround(); this.saveIn = SAVE_EVERY; this.busyAt = this.begunAt = this.movedAt = -1; this.slide = null;
     this.resize();
     addEventListener('resize', () => this.resize());
     const unlock = () => this.audio.unlock();
@@ -299,7 +299,7 @@ export class Game {
   // inside another battle nobody sees that card. There the tab counts down, and the card comes back with the map.
   waitForAnswer() {
     if (this.fight) this.answered(this.fight); // going there is an answer too
-    if (this.fight || this.headedForFight()) {
+    if (this.fight || this.headedFor()) {
       if (this.heldBy) { const f = this.fights.get(this.heldBy); this.heldBy = null; this.paused = false; if (f) f.held = false; }
       return;
     }
@@ -319,7 +319,7 @@ export class Game {
   keepPace(f) { if (f.pace && !this.fight) this.speed = f.pace; f.pace = 0; }
   spectate(f) { this.handOver(f); this.paused = false; this.frameBattle(f.territory); }
   autoResolve(f) {
-    if (f.auto || f.battle.phase === 'over') return; this.handOver(f); f.auto = true; this.saveIn = 0; this.keepPace(f); if (this.mission) this.paused = false; // nothing else is waiting here
+    if (f.auto || f.battle.phase === 'over') return; this.handOver(f); f.auto = true; this.saveIn = 0; if (this.fight !== f) f.view.shut(); this.keepPace(f); if (this.mission) this.paused = false; // nothing else is waiting here
     if (this.fight === f) { this.view.selected.clear(); this.zoomOut(); }
   }
   // Fights on as fast as the machine can without the game stuttering, also while the world stands still.
@@ -401,7 +401,7 @@ export class Game {
   }
   update(real) {
     const v = this.view;
-    v.time += real; this.camera.update(real); this.straighten(); this.locate(); this.evenOut(); if (this.forces && (this.fight || this.headedForFight())) this.openForces(false); this.waitForAnswer();
+    v.time += real; this.camera.update(real); this.straighten(); this.locate(); this.evenOut(); if (this.forces && (this.fight || this.headedFor())) this.openForces(false); this.waitForAnswer();
     if (this.restoring) this.stepRestore(RESTORE_MS);
     const running = this.started && !this.paused && !this.forces && !this.replay && !this.ended && !this.restoring, dt = running ? real * this.speed : 0;
     if (this.fight) this.fight.teams ||= firstTeams(this.fight.battle); v.teams = this.fight ? this.fight.teams : null;
@@ -431,7 +431,7 @@ export class Game {
   // Debriefs first, then the end of the war. Neither may come between you and a battle you are fighting.
   whatIsNext() {
     const first = this.debriefs.find(d => d.loud), live = [...this.fights.values()].filter(f => f.battle.phase === 'live');
-    if (first) { if (!(this.fight && this.fight.battle.phase !== 'over') && !this.headedForFight()) this.openDebrief(first); return; }
+    if (first) { if (!(this.fight && this.fight.battle.phase !== 'over') && !this.headedFor()) this.openDebrief(first); return; }
     if (!this.world.over) return;
     if (this.ended) { // the save goes when the last screen has been read, so a reload before that shows it again
       if (!this.closed && this.ui.end && !this.ui.end.isOpen) { this.closed = true; this.shelf.finish(SAVE_KEY); }
@@ -443,8 +443,10 @@ export class Game {
     this.ended = true; this.showEnd(); this.audio.sting?.(this.world.over.winner === 'blue' ? 'won' : 'lost');
   }
   showEnd() { this.ui.showEnd({ ...this.world.over, world: this.world }); }
-  // While the player looks at the world map, paint the countryside of places they will probably visit next.
+  // While the player looks at the world map, paint the places they will probably visit next: the field of a battle that waits for an answer or that the camera flies to, and the countryside.
   paintAhead() {
+    if (this.warming && this.warming.next().done) this.warming = null;
+    if (this.started && this.alphas.battle < 0.01 && !this.replay && !this.restoring) { const to = this.headedFor(), f = to || [...this.fights.values()].find(q => this.asking(q)); if (f && !f.auto) f.view.ahead(to ? 7 : 4); }
     if (this.alphas.region > 0.01 || !this.started) return;
     const v = this.view, g = this.world.groups.find(x => x.id === v.selectedGroup), places = [...this.fights.values()].slice(0, 2).map(f => [f.territory, f.battle.map]);
     const chosen = this.territory(v.selectedTerritory || (g && g.territoryId)); if (chosen && !this.fights.has(chosen.id)) places.push([chosen, null]);
@@ -633,10 +635,8 @@ export class Game {
     if (battle) battle.visible.blue = new Set([...battle.soldiers.filter(s => s.side === 'red' && !['dead', 'down', 'gone', 'surrendered'].includes(s.state)), ...battle.vehicles.filter(v => v.side === 'red' && v.state !== 'destroyed' && v.state !== 'abandoned')].map(o => o.id));
     try { return fn(); } finally { w.reports.blue = was; for (const t of dark) t.seen = false; if (battle) battle.visible.blue = seen; }
   }
-  headedForFight() {
-    const to = this.camera.flight; if (!to) return false;
-    for (const f of this.fights.values()) if (dist(f.territory.x, f.territory.y, to.x, to.y) < sizeOf(f).w / M_PER_WU && layerAlphas({ w: this.camera.w, h: this.camera.h, zoom: to.zoom }, sizeOf(f)).battle > 0.35) return true;
-    return false;
+  headedFor() {
+    const to = this.camera.flight; return (to && [...this.fights.values()].find(f => dist(f.territory.x, f.territory.y, to.x, to.y) < sizeOf(f).w / M_PER_WU && layerAlphas({ w: this.camera.w, h: this.camera.h, zoom: to.zoom }, sizeOf(f)).battle > 0.35)) || null;
   }
   stepReplay(real) {
     const r = this.replay, rec = r.fight.battle.recorder, before = r.time;
@@ -779,7 +779,7 @@ export class Game {
     if (!open) { if (!this.forces) return; this.forces = null; v.shopping = false; this.busyAt = v.time; if (el && el.blur) el.blur(); this.audio.ui('tick'); return; }
     if (!this.started || this.replay || this.restoring || this.menuOpen) return; if (this.mission) { this.refuse(NO_HELP); return; }
     if (this.ended) { this.ui.toast('The war is over.', 'info'); return; }
-    if (this.fight || this.headedForFight()) { this.ui.toast('Troops are raised on the world map. Press M to go there.', 'info'); return; }
+    if (this.fight || this.headedFor()) { this.ui.toast('Troops are raised on the world map. Press M to go there.', 'info'); return; }
     const g = this.ownGroup(), { siteId = null, groupId = null, fresh = false } = want || {};
     this.forces = { siteId, groupId: groupId || (!siteId && !fresh && g ? g.id : null), fresh: !!fresh, n: ++this.asked }; v.shopping = true; this.audio.ui('select');
   }

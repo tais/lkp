@@ -8,7 +8,7 @@ import { BLUE_PENCIL, makeCanvas } from './pencil.js';
 import { loadsOf } from './supplies.js';
 import { EdgeBank } from './rims.js';
 
-export const CALM = '#cdeeff', OVER = '#ffffff', SOFT = '#1d2a33';   // the line of everybody, of the squad under the mouse, and the hair of dark outside both
+export const CALM = '#d2f1ff', OVER = '#ffffff', SOFT = '#0d1922';   // the line of everybody, of the squad under the mouse, and the hair of dark outside both
 const CAPS = '"DIN Condensed", "Avenir Next Condensed", "Arial Narrow", sans-serif', TEXT = '"Avenir Next", "Segoe UI", system-ui, sans-serif';
 const DARK = '#14160f', WHITE = '#ffffff', OUT = new Set(['dead', 'gone', 'surrendered', 'destroyed', 'abandoned']);
 const H = 18, TIP = 6, CELL = 22, ROW = 6, SIGNS = 3;        // px: a plate, its arrow, a number in a long row. Squads on one plate at most, and how many of them still have room for their sign
@@ -33,7 +33,7 @@ export class Ours {
   // After the men, the trees, the roofs and the smoke, and at night after the dark, so one coat is enough. Chosen ones come last and lie on top.
   lines(ctx, view) {
     const v = this.view, see = 1 - v.symbols; if (see < 0.02) return; const { light } = v.terrain;
-    this.banks ||= [new EdgeBank(light, CALM, 1.1, SOFT), new EdgeBank(light, OVER, 1.6, SOFT), new EdgeBank(light, SELECTED, 1.8, DARK)]; for (const k of this.banks) { k.dpr = v.dpr; k.begin(); }
+    this.banks ||= [new EdgeBank(light, CALM, 1.2, SOFT), new EdgeBank(light, OVER, 1.6, SOFT), new EdgeBank(light, SELECTED, 1.8, DARK)]; for (const k of this.banks) { k.dpr = v.dpr; k.begin(); }
     const chosen = (view && view.selected) || new Set(), over = view && view.hoverSquad, rank = id => (chosen.has(id) ? 2 : id === over ? 1 : 0), calm = 0.95 - 0.35 * v.sky.night, list = [[], [], []];
     for (const { s, m } of v.men) if (s.side === 'blue' && !OUT.has(s.state)) list[rank(s.squadId)].push([s, m]);
     for (const { c, m } of v.cars) if (c.side === 'blue' && !OUT.has(c.state)) list[rank(c.squadId)].push([c, m, true]);
