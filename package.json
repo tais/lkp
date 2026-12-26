@@ -1,0 +1,12 @@
+{
+  "name": "lkp",
+  "version": "0.9.0",
+  "description": "Last Known Position: a modern take on Close Combat in the browser, from a world map down to a single street",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node tools/serve.mjs",
+    "start:lan": "node tools/serve.mjs --lan",
+    "test": "node --test test/"
+  }
+}

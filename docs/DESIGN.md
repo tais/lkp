@@ -1,0 +1,242 @@
+# Game design
+
+Working title: **Last Known Position**
+
+You command a modern task force from a world map down to a single street. The map shows what your
+soldiers *believe*, not what is true. Close Combat is the backbone; the rest is seasoning.
+
+| Taken from | What we take |
+|---|---|
+| Close Combat | Teams of individuals with nerves. Orders are intent, not remote control. Soldiers persist between battles. |
+| Door Kickers | Pause and plan, go-codes to sync teams, breaching. |
+| Insurgency | Few hits kill, suppression matters, almost no HUD numbers. |
+| Counter-Strike | Sound gives you away, short sharp fights, spend what you earned between fights. |
+| Command & Conquer, Rise of Nations | Territory pays income, supply lines, attrition when cut off, armour and support. |
+
+## Pillars
+
+1. **The map can be wrong.** Enemies you cannot see right now are last known positions. They age, drift and
+   fade. What gets reported depends on who reports it: calm veterans are precise, frightened recruits
+   exaggerate, misidentify and sometimes report things that are not there. But where men look at each other, they
+   see each other: reports are for everything behind the next wall.
+2. **Soldiers are people.** Suppressed men hide, frightened men refuse, broken men run. The game must *always*
+   say why ("Pinned: machine gun, from the church"). Players should be angry at the machine gun, not the game.
+3. **One continuous world.** One camera zooms from the whole world to one soldier. Battles keep running while
+   you look elsewhere, so several can unfold at once. Zooming in is how you take command; a lieutenant (AI)
+   runs any fight you have not taken over.
+4. **The truth comes afterwards.** After every battle a replay shows what was real, with the enemy or without him,
+   and a short list of the moments where a report was wrong. Such a moment shows that one report on the map.
+5. **Nobody cheats.** The AI commander acts on its own side's reports, with the same errors.
+
+## The three scales (one camera)
+
+- **World** (zoomed out): a printed military map. Territories with owners, income and roads between them,
+  task forces moving, live battles pulsing with short radio headlines.
+- **Region** (in between): the paper map dissolves into countryside around the site: fields, woods, roads.
+- **Battlefield** (zoomed in): 256 × 192 m, 336 × 252 m or 416 × 312 m, whichever suits the troops that meet, with three, four or five places to take. Individually simulated soldiers and vehicles.
+  A larger field is more town, not a wider one: more blocks, a park, flats, gardens at the edge; a second way round a village; a camp behind the hangars.
+
+Clocks: 1x speed = 1 battle second per second, and one world hour per 20 s. Reinforcements marching on the
+world map can therefore arrive in the middle of a battle, at the map edge they came from. The world clock slows to 0.4 while
+you command a battle and stops while you place your squads. A new campaign starts with the clock stopped, and it stops again
+for every new battle until you have answered its card.
+
+## World layer
+
+- 14, 20 or 26 territories (small, normal, large) on one fictional continent plus islands. Each has a kind (urban, village, industrial,
+  farmland, airfield) that decides the battlefield and a bonus: urban income, industrial cheaper vehicles,
+  airfield a jet and a recon drone for every battle, village faster recovery, farmland cheaper replacements and longer supply.
+- A territory is in supply when it connects to its owner's capital through owned territories. Groups out of
+  supply lose strength over time (attrition) and start battles with less ammunition and lower morale.
+- Task forces: up to 10 squads. Move along links. Meeting an enemy group starts a battle. Squads are called after their task force: Castle 1, Castle 2.
+- **Attacks are coordinated.** Task forces that go for the same town of somebody else arrive in the same moment and start one battle, each from its own road. The quick
+  ones wait in the last own town, a column that is on the road already slows down, or goes in alone when the wait would be too long. Nobody turns round. "Do not wait" lets one go ahead. The enemy does the same.
+- Between battles: raise task forces, refill them, train them, buy kits. A task force knows what it should look like, and one order (refill) brings men, treatment,
+  spare parts and lost squads. Training takes 8 quiet hours and 10 points a squad, less when only some of its
+  men can still learn. It works little by little: 0.15 a man in one course, up to veteran (0.6), so two courses take a normal squad there. Whoever is at the top teaches the others,
+  who then learn up to twice as fast. Leaving or fighting ends it, and what they have learned stays. Elite only comes from battle.
+- **Everything travels.** Fresh troops come by plane (1 hour), ship (2 hours) or gather in the capital (half an hour), go on by truck over own supplied roads, follow
+  their task force and join its battle. They wait where the road is cut, land elsewhere when a place is lost, and can be lost with a town.
+- **Support sectors.** New squads do not appear just anywhere. Everything lands in the capital and in ports, infantry also at
+  airfields, helicopters only at airfields and the capital, and only while the place is connected and quiet. You choose which task force they join before you pay, or start
+  a new one. Losing a port or an airfield is felt at once. The enemy lives by the same rule and walks weak groups back to refit.
+- **Artillery is a unit.** A howitzer battery never enters a battlefield. It fires into every battle within 28 km (700 world
+  units), its own included, while it stands still. No battery in range, no artillery and no smoke screen; air strikes need a supplied airfield, a
+  recon drone either of the two. Guns that come within reach during a
+  battle join in. Guns alone take no ground, defend nothing and are overrun, and are often lost with the ground they stand on.
+  Rocket batteries reach further, attack helicopters furthest, from an airfield. Before an attack guns can **shell a town** for two hours: some men are hit, the rest is
+  shaken for six hours, and field works may suffer. You only hear an estimate of what it did, and you hear it coming when the enemy does it.
+- **Supplies.** On own connected roads nobody goes hungry. Beyond them stocks run down, slower just past the front and with trucks along. Shells do not come back by themselves: a howitzer has three
+  loads, rockets one, helicopters two, and shelling a town takes one too. Whoever stands in the capital, a port or an airfield fills up there. Everybody else who runs short gets a **convoy** by itself,
+  at most every three hours, over own ground from the nearest source. It is lost when the enemy is on that road or takes the town it is in. **Supply trucks** in a task force make it last about twice as long, fill
+  its guns and, in battle, its teams. A battle uses up supply as well. All there is to see: one label on the card ("Supply 80%", "Shells 4 of 6"), amber when it runs dry within half a day, the supply
+  line of the task force you select, red where it is cut, and small lorries on the road. There is nothing to load and no button for it. The enemy lives by the same rules.
+- **Upgrade defenses.** One button on the town, never placing sandbags by hand. An engineer team in the town builds it, and stays
+  until it is done: 1 sandbags (60 points, 3 hours), 2 trenches (110, 5), 3 strongpoint with bunkers and tank obstacles (170, 8).
+  The game puts everything in place when a battle starts, facing the attacker. Works go down a level when the town
+  changes hands. The enemy digs in too, and you only know of his works what somebody has seen.
+- Enemy groups on the map are also only reports: strength is an estimate that ages.
+- Win: take the enemy capital, or hold about 78% of the territories (11 of 14, 16 of 20, 20 of 26) for 6 hours. Lose the same way. The 6 hours stand still while a town
+  that would break the hold is being fought over. A capital nobody defends takes 4 hours to fall, and you are warned.
+
+## Battle layer
+
+A battle begins with a card on the world map: take command, spectate (the lieutenant fights, you watch), or auto-resolve (the
+lieutenant fights it out in a few seconds, by the same rules). The clock waits for the answer. Closed without one, the lieutenant
+starts after 45 seconds. Any order given while spectating takes command after all.
+
+Deploy inside your zone, press Begin, then real time with pause. Orders: move, move fast, sneak, fire, smoke,
+defend, ambush. Orders can be queued, held for a go-code, and given before the battle begins. Defend and ambush take a direction by
+dragging. **Guns that count.** Nothing is bought during a battle. Every battery in range has its own three loads and its own reload, thirty to forty seconds: two batteries fire twice as often, or both at once on the same spot (Shift).
+What is fired is gone until trucks bring new shells. Shells are heard coming, on both sides, and teams nearby run for cover.
+
+**Up to twenty squads a side.** The field grows with the troops: up to five squads that can fight on the stronger side small, up to twelve normal, more than that large, and a capital is at least normal. Every squad
+is a tile on the left, under a head for its task force that selects all of it. `1`, `2`, `3` bring the task forces, Ctrl and a number stores a group of your own, twice quickly goes there. Several squads
+sent to one place stand in a line across their way, vehicles behind, trucks last.
+
+**Who sees whom.** Finding a man takes luck, distance, light and cover. Keeping an eye on him does not: he stays in sight as long as somebody who can look has a line to him, usually
+some seven seconds, and is gone a second after he steps behind a wall. Lying still in bushes, sneaking, an ambush and the night still hide people, until the first shot. A pinned man sees nothing new and only
+keeps an eye on who is within 30 metres, or within 60 and firing. Seeing across the field is not killing across the field: the first rounds at a new target find the range, it takes some ten seconds
+until the aim is as good as it gets, and beyond 55 metres it never is. A team in ambush holds its fire when a stray round lands beside it, and only answers a target within 70 metres.
+
+**Building height counts.** Teams that settle in a house spread over its floors by themselves: snipers high, machine guns one or two
+flights up, half a rifle team at the first floor windows, launchers and mortars at the door. From upstairs you see and shoot over hedges, walls
+and lower roofs, and down behind cover. It also takes time to come down, shells on the roof find the top floor first, and a house can
+come down under you. Nobody has to order floors; "Stay downstairs" is the only choice. The number painted on a roof is its floors.
+
+**Opening fire.** Whoever attacks may plan artillery, smoke and rockets before Begin. They land three to eight seconds after it. It pins two or three teams for half a
+minute and costs the defender one or two men, so it is worth having, and no more than that. The enemy and the lieutenant do the same, on what the map tells them.
+
+**The start line.** Villages, farmland and all but the largest airfields have a line of old walls, trees and double hedges some 20 m in from the edge where the attacker comes in, with gaps of 8 m for vehicles. A task force that comes in from another side finds one there too. His lieutenant forms up behind it, where the fewest windows look at him. Everybody lies low and holds fire while the guns speak and the drone has a look. After 12 to 25 seconds the attack begins, or sooner when two teams are found out.
+
+**Farms.** On the two larger fields a farm is worth holding: stone walls where a fence stood, small walled closes against its sides, a dry ditch that wanders around it with rows of trees along parts of it, and a second line of sandbags on the side the attack comes from. The wide fields begin behind that. It serves whoever is there, so an attacker who gets into the ditch has it too.
+
+**Rockets, helicopters, air defence.** One salvo, and then the battery waits for its next convoy: 24 rockets over a wide circle, which keep every head in it down, kill in the open and do little in
+houses and works. Attack helicopters circle over a spot for 22 seconds and shoot at what your side sees there, armour first. They are real aircraft over the field:
+machine guns can drive them off, and one that is shot down is lost for the campaign. An air defence vehicle that is alive, with a crew that is not hiding from fire, brings down
+about six in ten jets before they drop anything, two in three drones and half of the helicopters. So it is worth protecting, worth hunting with shells, and nobody who knows
+about it sends aircraft. In the next sector it still gets one in four.
+
+**Command team and command vehicle.** Both bring artillery and rockets in three seconds sooner, and closer together. The vehicle steadies teams over 45 metres, also under fire. Losing it is felt by everybody.
+
+**Supply trucks.** They stand at the back. A team within 20 metres that is not under fire fills up in a quarter of a minute, and one truck has enough for six teams. Unarmed, and a loaded one burns for minutes: hide yours, hunt his. Led by an officer
+a truck parks once and waits. It leaves only when somebody can hit it where it stands, or when the fight has gone too far ahead to walk back to it.
+
+**A place in trouble.** Whoever defends looks at every place each time he thinks. Armour that waits in the back drives out and shoots at whoever attacks, and nobody goes to take a place back
+before every other one keeps enough men for the enemies near it. The enemy commander does the same, and on Easy he does it badly.
+
+**A lieutenant for a part.** With several task forces in one battle he can lead one while you lead the other. He then leaves the guns to you.
+
+**Armour needs an escort.** Rockets come out of windows and a tank sees little from inside. So between houses the infantry goes first and vehicles follow through streets our men have
+been in, from one place to shoot from to the next. On open ground they may lead. In defence a hull stands against a house with a long view and infantry close by, never on a crossroads.
+Without infantry they stay outside and shoot. The enemy and the lieutenant both play like this, and the lieutenant says so now and then. Air defence keeps further back, never
+ahead of half of the infantry and never alone, the command vehicle never goes looking for a fight, and each vehicle works from the side its own task force came in by.
+
+**A town that was shelled before the battle** is held by shaken men who get less out of their works. They get over it in about ten minutes.
+
+**Several task forces** that arrive together fight one battle: they share the places on the field (10, 16 or 20 a side) and each starts at the edge of its own road, so an attack from two sides comes from two sides.
+The others stand by as reserves behind their own edge, and come in when there is room.
+
+Taking a place: it goes to the side with at least twice as many men inside. Men who are pinned do not count, a crewed
+vehicle counts as two. So the way in is to pin the garrison first and then walk in; the last man in the cellar does not
+have to be found. Every place lost costs each defender morale.
+
+Ends when: the attacker holds every objective for 25 s; a side's force morale collapses; a side withdraws;
+or the time runs out, after 15, 20 or 25 minutes for the three sizes (the defender keeps the ground). A beaten defender still fights for his last place for
+up to 75 s while the attacker is at its door.
+
+Balance target for equal forces, both sides played by the AI: the defender wins 48 to 58%, most battles last 4 to 12
+minutes, 5 to 15% of reports are false. `tools/lab.mjs` measures it. On 25 December, before round six, the defender won 53% on the small field (80 battles) and 58% on the normal one (40), 53% on the large one (30).
+With the new eyes it was 50 to 53% on the small field, median length 5.1 to 5.8 minutes, and attackers were shot at their own start edge.
+After the balance round (start line, better farms, attackers who lie low first), with seeds from 2000 up: 53% on the small field over 380 battles, median length 5.6 minutes, first sight after 23 seconds (it was 10), one to three men hit in the first minute (it was two to five).
+By kind: village 52%, farmland 54%, airfield 52% (100 each), towns 62% and industry 50% (40 each). On the normal field 52% over 84, 7.4 minutes. The large one was measured before the last change to the start line: farmland 50% over 140, airfields 44% over 120.
+The gaps in the start line decide more than they seem to: with longer walls and gaps of 7 m the defender won 58% in open country, and tanks drove long ways round. Nearly all battles end because one side has had enough, hardly any because the attacker holds every place.
+With field works of level 1, 2 and 3 it was about 70, 75 and 81% before these larger fields. A campaign is meant to be lost by doing nothing.
+There are three levels (`LEVELS` in `world.js`): the number of enemy task forces (four, five or six for every three of ours), our own purse (Easy starts with 420 points), how early and how boldly he
+attacks, how much his guns and aircraft have to fire, and how well his officers work together. A town pays him what it pays us on every level. For a simple player who leaves every battle to the lieutenant, easy is
+meant to be won nearly always, normal about two times in three, hard about one time in three. Measured with whole wars on 25 December, after the balance round, on the normal map, where a war that is
+undecided after 260 hours counts as half: easy 94% over 16 wars (error 6), normal 66% over 48 (error 6), hard 38% over 32 (error 8). Normal on the small map 62% over 16 (error 12), large not measured. Whoever does nothing loses, on easy too (4 of 4 on normal, 4 of 4 on easy).
+One group more or less is a big step: on hard seven groups gave 1 win in 14 wars and six gave 11 in 32, on normal six gave 48% and five 66%. A tenth more or less income could not be told from chance.
+Undecided were 0 of 16, 7 of 48 and 2 of 32: both sides kept taking towns from each other and nobody came to the 16 he needs. This player goes for one town at a time and leaves his own without a guard.
+
+## Help and shortcuts
+
+- **The Forces screen** (`B`, the points, Raise troops, Add squads) lies in the middle of the map and stops the clock. Left the task forces with Refill and Train, in the
+  middle where troops come in and which ones, right the task force you are putting together. Nothing is paid before "Send for them", and then you see them travel.
+  Marching has no buttons: click a task force, or several with Shift, and right click a town.
+- Kits are small squares on every squad row and once for the whole task force: filled has it, outlined can be bought with one click, dim is not possible now. Five columns, the same in the head and in every row, and the button is as high as its row.
+  Experience is four pips and a bar towards the next one. In training the bar is blue and its end blinks while it creeps up.
+- **The panel of a sector** begins with what can be pressed: Zoom in and Raise troops, the defenses, or the guns when it is not yours. Then the labels, then the lists, so nothing that grows can push a button away.
+  The task forces there are small counters of one size, two beside each other: the colour on the map with the number of squads in it, the short name, and what it is made of as kind and amount, with what most points went into first.
+  There is a sign only when something is wrong or going on: a lorry for short of supplies or shells, a struck out tank for nothing against tanks, an hourglass for training, a line at the bottom for losses, a blue number for squads on their way.
+  A long list scrolls in its own box. The list of all task forces has kind and amount too, and in the Forces screen the free places stand behind it.
+- First steps: four on the world map while the clock still stands still, six in the first battle, one about refilling losses.
+  Each ends by doing it. The Tips switch in the menu starts them again.
+- Labels instead of sentences where that saves room, with the explanation under the mouse. Every panel folds, cards close, and
+  `H` clears the screen.
+- Mistakes of the hand are forgiven: a click that slips a little is still a click, dragging a task force sends it, dragging
+  anything else moves the map.
+- One task force or several: Shift click adds one, Shift drag draws a box, and a right click on a town sends all of them.
+- `B` on the map opens the Forces screen. The clock stands still as long as it is open and goes on as it was.
+- A click that sends nobody says why, on the map and in the bar with the orders.
+- Cheats (top bar): points, support, seeing every enemy and so on, to try things out. Asked for "just for now".
+
+## The battle screen
+
+At rest nothing covers the field except the top bar, a narrow rail of tiles on the left and the order bar. Icons over text, information behind a button.
+
+- **Nothing moves.** A button keeps its place and its width while it is on the screen. What changes its words has room for the longest of them, and what appears and goes has a place of its own.
+- **Rail.** One column, also with twenty squads: a tile for each squad with its sign, its men as pips, its key. Whoever is still to come has an empty place already. The border says how it goes: amber is pinned or short of ammunition, red is broken or losing men now. A flash means it fires. Everything else is in the tooltip.
+  A tile keeps its place when its squad falls. With several task forces each has a head in its colour, with a small sign for who leads it: you or the lieutenant. Squads nobody announced go last, under a second head of their task force.
+  A crew that lost its vehicle keeps the old sign, struck out, on the rail, in the cards and on the field, and the cards say it in two words: Tank lost.
+- **Tips.** One card under the top bar, beside the rail. Only when you place your squads on that very ground does it stand on the other side, from the start. It folds where it stands and never moves during a battle.
+- **Order bar.** Support, Hold and Go are always there, the orders appear with a selection. Every key has one place for good. What is not there now, a gun nobody has or an order without a squad, leaves its place empty.
+- **Cards.** One selected squad shows itself above the order bar: what it is doing, nerve, fire, cover and range, and then a card for every man with his weapon, his nerve, what he has left and one word when something is wrong.
+  Who fires lights up, the dead stay as dark cards. A vehicle is a picture from above with its armour as thick and thin lines, its hull, its guns, its crew. Only what the battle really keeps is shown. Several squads are a row of signs.
+- **Top bar.** Objectives as flags with a ring while they are contested, a blue and red bar that says who is winning, the time left. Then Situation, Reinforcements, Lieutenant and Radio. Three of them open a dialog, one at a time, and the battle runs on behind it.
+- **Radio.** The last three lines that matter stand bottom right for six seconds, shortened. The dialog has all of them in full.
+- **Radar.** A small map in the bottom right corner: our squads as dots in the colour of their task force (vehicles are squares, the selected ones yellow), enemies in sight as red diamonds, older reports as
+  hollow ones that fade, the places as rings in the colour of who holds them, and a frame for what is on the screen. A ring says where a squad is hit or shot at while you look elsewhere, where shells land and
+  where new squads come in. No words on it, and nothing the field does not show. `O` folds it, and its button never moves.
+- **Paused is amber**, with a line under the whole top bar. Running is green. Battles have the same colours in the top bar and on the world map: amber waits for a plan, red is being fought,
+  grey is led by the lieutenant, green is won, dark red is lost.
+- On the world map a tip folds the panels under it for as long as it is there, and the card of a town goes along with the task force that leaves it. News is told once: a note on the map when you look there, a message when you do not.
+
+## Look
+
+- World scale is a printed topographic staff map on warm paper. Zooming in turns paper into real terrain.
+- **An enemy in sight** is found at a glance and stays calm: himself in his own clothes with one thin red line around him, faint grey steps behind who walks, and one dark plate with a red edge for each team with its sign and the number of men in sight. From far away he is a small plain red figure. Nothing red lies on the ground.
+  He is seen from above, like everybody else, and he moves.
+- **What you believe** never moves. It is a pale figure drawn from the side, like the figure on a sign: standing, kneeling or lying, with the weapon he had. It stands where he was last seen, or loosely around the
+  place of a report, duller when that place is uncertain, and fades as the news gets old. A noise is a small smudge with a question mark. The age stands beside it, the rest is under the mouse.
+- A shot from somebody unseen shows as a small red flash near the place he was reported, and the first metres of the tracer. It is a hint, not a position.
+- Your own plans are **blue pencil**: slightly wobbly lines. The circle for a call on the guns is as wide as what is going to land, for one battery or for fifteen. Red pencil is only left for warnings such as incoming shells.
+- Under fire the picture rolls slowly, 8 pixels at most, hardly at all while squads are selected, and not at all with reduced motion.
+- Field works light up in blue pencil with a word beside them while you place your teams, and disappear when the battle begins. His get the same
+  in red, one by one, once somebody of yours has seen them: the word for twelve seconds and in every pause, the outline for good.
+- Aircraft are true, not believed: everybody sees them, so they are drawn solid for both sides, with a shadow that tells how high they are.
+  Fire you called for yourself shows as smoke above the roofs, also where nobody looks. What it did there you only learn by looking.
+- One yellow (`#ffd75e`) for what is selected, on every map and in every list. Squads carry the colour of their task force on their plate.
+- Lorries are army lorries: a boxy cab, a canvas cover on hoops, three axles. Ours are olive with a white star, his drab brown with a red mark. Air defence is a tracked gun carrier, a Gepard for us and a Shilka for him.
+- Interface: dark olive-charcoal panels, off-white text, hairline rules, condensed sans capitals for labels,
+  monospace for radio traffic. No neon, no glow, no gradients on buttons, no emoji.
+- Palette: ink `#1c1f1a`, panel `#262a23`, line `#3d4338`, paper `#e6dfcc`, text `#e9e6da`, muted `#a3a694`,
+  blue pencil `#4d8fd6`, red pencil `#d8452e`, amber `#e0a030`, green `#7fa35a`.
+- Fonts (system only): labels `"DIN Condensed", "Avenir Next Condensed", "Arial Narrow", sans-serif`,
+  text `"Avenir Next", "Segoe UI", system-ui, sans-serif`, radio `ui-monospace, Menlo, Consolas, monospace`.
+
+## Built so it can grow into large-scale PvE
+
+The first version is single-player. Later, many players should be able to fight the AI together on one shared
+world map, with the simulation running on a server. To keep that door open:
+
+- The simulation (`core`, `data`, `tactical`, `world`) knows nothing about screens, input or sound.
+- The only way to change a battle or the world is a plain JSON command. Same seed + same commands at the same
+  ticks = the same battle. Every battle keeps its command log, so this can be tested.
+- Commands carry `by` (who gave it, default `'p1'`), and squads carry `owner`, so several commanders can share a side.
+- What a client may know is already separated from what is true (`contacts` and `visible` versus everything else).
+
+## Not in the first version
+
+Multiplayer, naval and fixed-wing units on the map. Planned but not built: helicopters that bring
+squads into a running battle, and advice on the world map about armour nobody can stop.
