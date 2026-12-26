@@ -18,6 +18,7 @@ import { T, TILES } from '../data/tiles.js';
 const SQ2 = Math.SQRT2;
 const DEFAULT_WIDTH = 3.6;    // the widest vehicle, so that a caller who gives no width is on the safe side
 const CRUSH_COST = 10;         // per metre, for things a vehicle can only pass by flattening them
+const PLOUGH_COST = 9;         // per metre, for a wreck that somebody on tracks drives over or pushes aside
 const POCKET = 30;             // connected areas smaller than this many tiles count as "stuck in a corner"
 
 // ---------------------------------------------------------------- cost layers
@@ -28,6 +29,7 @@ const layersOf = new WeakMap();
 const infCost = TILES.map(d => d.inf);
 const vehCost = TILES.map(d => (d.veh < Infinity ? (d.crush ? d.veh + 1 : d.veh) : d.crush ? CRUSH_COST : Infinity));
 const vehNoCrush = TILES.map(d => d.veh);
+const vehPlough = vehCost.map((c, t) => (t === T.WRECK ? PLOUGH_COST : c)); // on tracks: a car in the way is no wall
 
 function footprint(width) {
   // Tiles a vehicle touches when its middle is in the middle of a tile. A little overlap at the sides is forgiven.
@@ -39,16 +41,16 @@ function footprint(width) {
   return out;
 }
 
-function getLayer(map, mode, width = DEFAULT_WIDTH, crush = true) {
+function getLayer(map, mode, width = DEFAULT_WIDTH, crush = true, plough = false) {
   let set = layersOf.get(map);
   if (!set) layersOf.set(map, set = new Map());
   const foot = mode === 'veh' ? footprint(width) : null;
-  const key = foot ? foot.length * 2 + (crush ? 1 : 0) : -1;
+  const key = foot ? foot.length * 4 + (plough ? 2 : 0) + (crush ? 1 : 0) : -1;
   let L = set.get(key);
   if (!L) {
     const W = map.w + 2, H = map.h + 2;
     L = {
-      W, H, foot, offs: foot && Int32Array.from(foot, ([dx, dy]) => dx + dy * W), table: foot ? (crush ? vehCost : vehNoCrush) : infCost,
+      W, H, foot, offs: foot && Int32Array.from(foot, ([dx, dy]) => dx + dy * W), table: foot ? (plough ? vehPlough : crush ? vehCost : vehNoCrush) : infCost,
       tiles: new Uint8Array(map.w * map.h).fill(255), cost: new Float32Array(W * H).fill(Infinity),
       base: foot ? new Float32Array(W * H).fill(Infinity) : null,
       comp: null, sizes: null, roomy: 0, version: -1,
@@ -199,9 +201,9 @@ function extraAt(S, p, W, avoid) {
 
 // ---------------------------------------------------------------- A*
 export function findPath(map, x0, y0, x1, y1, opts = {}) {
-  const { mode = 'inf', width, crush = true, avoid = null, maxNodes = Infinity } = opts;
+  const { mode = 'inf', width, crush = true, plough = false, avoid = null, maxNodes = Infinity } = opts;
   if (!(Number.isFinite(x0) && Number.isFinite(y0) && Number.isFinite(x1) && Number.isFinite(y1))) return null;
-  const L = getLayer(map, mode, width, crush), { W, cost } = L, comp = components(L), sizes = L.sizes;
+  const L = getLayer(map, mode, width, crush, plough), { W, cost } = L, comp = components(L), sizes = L.sizes;
 
   // Start: normally the tile we are on. When that is blocked (or, for a vehicle, a tight pocket) step out of it first.
   let start = cellOf(map, W, x0, y0); const own = start;

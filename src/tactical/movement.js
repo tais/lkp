@@ -366,18 +366,21 @@ function planVehicle(b, sq, o, v) {
 // Roads are cheaper by the tile table already. Other hulls, and walls a wheeled car should not climb, cost extra.
 function vehiclePath(b, sq, v, x, y, retreat = false, around = null) {
   const map = b.map, D = sq.def.vehicle, blocks = [];
-  for (const u of b.vehicles) if (u !== v && !u.gone && u.state !== 'destroyed' && Math.abs(u.speed) < 0.3) blocks.push({ x: u.x, y: u.y, r: b.squad(u.squadId).def.vehicle.len / 2 + D.wid / 2 + 0.4 });
+  for (const u of b.vehicles) {
+    const U = b.squad(u.squadId).def.vehicle; if (u === v || u.gone || Math.abs(u.speed) >= 0.3 || (u.state === 'destroyed' && !U.tracked)) continue; // a burnt out car is on the map already
+    blocks.push({ x: u.x, y: u.y, r: U.len / 2 + D.wid / 2 + 0.4, c: u.state !== 'ok' && moves(D, U) ? (U.tracked ? 8 : 3) : 25 });
+  }
   if (around) v.shun = { ...around, until: b.time + 12 }; // remember it, or the next plan leads straight back here
   if (v.shun && v.shun.until > b.time) blocks.push(v.shun);
   const wheels = !D.tracked;
   const goal = retreat ? { x: clamp(x, 1, map.w - 1), y: clamp(y, 1, map.h - 1) } : nearestOpen(map, x, y, 'veh', 16, D.wid) || { x, y };
   const avoid = !wheels && !blocks.length ? null : (px, py) => {
     let c = 0;
-    for (const k of blocks) if (Math.abs(px - k.x) < k.r && Math.abs(py - k.y) < k.r && dist2(px, py, k.x, k.y) < k.r * k.r) c += 25;
+    for (const k of blocks) if (Math.abs(px - k.x) < k.r && Math.abs(py - k.y) < k.r && dist2(px, py, k.x, k.y) < k.r * k.r) c += k.c || 25;
     if (wheels) { const t = map.tile(px, py); if (t === T.LOWWALL || t === T.SANDBAG) c += 40; }
     return c;
   };
-  const way = findPath(map, v.x, v.y, goal.x, goal.y, { mode: 'veh', width: D.wid, avoid });
+  const way = findPath(map, v.x, v.y, goal.x, goal.y, { mode: 'veh', width: D.wid, plough: D.tracked, avoid });
   return way && way.length ? way : null;
 }
 
@@ -690,8 +693,11 @@ function nudge(map, s, dx, dy) { if (map.walkable(s.x + dx, s.y + dy)) { s.x += 
 
 // ---- Each step: vehicles -------------------------------------------------------------------------------
 
-// A tracked vehicle that is wedged in gets impatient: a tree or a parked car will not hold it.
-const shoves = (v, D, t) => D.tracked && v.squeeze >= 0.55 && (t === T.TREE || t === T.WRECK);
+// Whoever drives on tracks is not held up by a car that was left behind: it goes aside, or under. A tank does that with any hull, the others with what has wheels.
+const TANKS = 400, moves = (D, U) => D.tracked && (!U.tracked || D.hp >= TANKS), inHull = (u, U, x, y) => { const c = Math.cos(u.heading), s = Math.sin(u.heading), dx = x - u.x, dy = y - u.y; return Math.abs(dx * c + dy * s) < U.len / 2 + 0.5 && Math.abs(dy * c - dx * s) < U.wid / 2 + 0.5; };
+const hulkAt = (b, x, y) => b.vehicles.some(u => { const U = b.squad(u.squadId).def.vehicle; return u.state === 'destroyed' && U.tracked && inHull(u, U, x, y); });
+// A tree gives way to a tracked vehicle that is wedged in and gets impatient, and so does a hull that is really too heavy for it.
+const shoves = (b, v, D, t, x, y) => D.tracked && (t === T.WRECK ? D.hp >= TANKS || v.squeeze >= 0.55 || !hulkAt(b, x, y) : t === T.TREE && v.squeeze >= 0.55);
 // Does the hull fit here? Collects what it would flatten on the way.
 function hullFits(b, v, D, x, y, h, crush, grow = 0) {
   const map = b.map, c = Math.cos(h), s = Math.sin(h), L = D.len / 2 - 0.35 - v.squeeze + grow, W = Math.max(0.5, D.wid / 2 - 0.3 - v.squeeze);
@@ -700,7 +706,7 @@ function hullFits(b, v, D, x, y, h, crush, grow = 0) {
     const lx = -L + 2 * L * i / nl, ly = -W + 2 * W * j / nw, px = x + lx * c - ly * s, py = y + lx * s + ly * c;
     if (px < 0 || py < 0 || px >= map.w || py >= map.h) continue; // hanging over the edge while driving in or out
     const t = map.tiles[(py | 0) * map.w + (px | 0)], d = TILES[t];
-    const push = !d.crush && shoves(v, D, t); if (d.veh === Infinity && !d.crush && !push) return false;
+    const push = !d.crush && d.veh === Infinity && shoves(b, v, D, t, px, py); if (d.veh === Infinity && !d.crush && !push) return false;
     if ((d.crush || push) && crush) crush.push(px | 0, py | 0);
   }
   return true;
@@ -708,7 +714,7 @@ function hullFits(b, v, D, x, y, h, crush, grow = 0) {
 function flatten(b, v, D, tiles) {
   let slow = 1;
   for (let i = 0; i < tiles.length; i += 2) {
-    const x = tiles[i], y = tiles[i + 1], t = b.map.tile(x, y), d = TILES[t]; if (!d.crush && !shoves(v, D, t)) continue;
+    const x = tiles[i], y = tiles[i + 1], t = b.map.tile(x, y), d = TILES[t]; if (!d.crush && !shoves(b, v, D, t, x + 0.5, y + 0.5)) continue;
     const hard = d.veh === Infinity; b.map.set(x, y, d.crush ? d.to : t === T.TREE ? T.BUSH : T.RUBBLE); b.emit({ t: 'tile', x: x + 0.5, y: y + 0.5, vis: b.visAt(x + 0.5, y + 0.5) });
     if (hard && !D.tracked) { slow = 0.2; if (v.hp > v.maxHp * 0.3) v.hp -= v.maxHp * 0.01; } else if (hard) slow = 0.6;
   }
@@ -718,7 +724,7 @@ function flatten(b, v, D, tiles) {
 // Something of ours in the way? Returns the distance to it, and asks people to step aside.
 function clearAhead(b, v, D, dir, dt) {
   const c = Math.cos(v.heading) * dir, s = Math.sin(v.heading) * dir, reach = D.len / 2 + 2 + Math.abs(v.speed) * 1.1;
-  let near = Infinity; v.behind = null;
+  let near = Infinity; v.behind = v.push = null;
   for (const m of b.soldiers) {
     if (m.crew || m.state === 'gone' || m.state === 'dead' || (m.side !== v.side && m.state !== 'surrendered')) continue;
     const dx = m.x - v.x, dy = m.y - v.y, lx = dx * c + dy * s; if (lx < 0 || lx > reach) continue;
@@ -733,10 +739,29 @@ function clearAhead(b, v, D, dir, dt) {
     const U = b.squad(u.squadId).def.vehicle, dx = u.x - v.x, dy = u.y - v.y, lx = dx * c + dy * s, half = (Math.abs(Math.cos(u.heading - v.heading)) * U.len + Math.abs(Math.sin(u.heading - v.heading)) * U.wid) / 2;
     if (lx < 0 || lx > reach + half) continue;
     const wide = (Math.abs(Math.sin(u.heading - v.heading)) * U.len + Math.abs(Math.cos(u.heading - v.heading)) * U.wid) / 2;
-    if (Math.abs(-dx * s + dy * c) > D.wid / 2 + wide + 0.2) continue;
-    const gap = lx - D.len / 2 - half; if (gap < near) { near = gap; v.behind = { x: u.x, y: u.y, r: U.len / 2 + D.wid / 2 + 1 }; }
+    const push = u.state === 'abandoned' && moves(D, U); if (Math.abs(-dx * s + dy * c) > D.wid / 2 + wide + (push ? -0.7 : 0.2)) continue; // an empty car is scraped past
+    const gap = lx - D.len / 2 - half; if (push) { if (gap < 0.3 && !v.push) v.push = u.id; continue; } if (gap < near) { near = gap; v.behind = { x: u.x, y: u.y, r: U.len / 2 + D.wid / 2 + 1 }; }
   }
   return near;
+}
+
+// The empty car slides along in front of the bow and to the side where there is room, and turns until it stands along the way. A car of his that will not go away is driven flat, one of ours is only pushed. False when it cannot go anywhere.
+function pushAside(b, v, D, u, dir, dt) {
+  const U = b.squad(u.squadId).def.vehicle, c = Math.cos(v.heading) * dir, s = Math.sin(v.heading) * dir, ly = -(u.x - v.x) * s + (u.y - v.y) * c, on = Math.abs(v.speed) * dt * 1.02, out = 1.7 * dt;
+  const along = Math.cos(u.heading - v.heading) < 0 ? v.heading + Math.PI : v.heading, h = turnToward(u.heading, u.heading + angleDiff(u.heading, along), 0.9 * dt), first = ly >= 0 ? 1 : -1;
+  for (const [f, k, a] of [[on, first * out, h], [on, first * out, u.heading], [on, -first * out, h], [on, 0, h], [on, 0, u.heading], [0, first * out, u.heading], [0, -first * out, u.heading]]) {
+    const x = u.x + c * f - s * k, y = u.y + s * f + c * k; if (x < 1 || y < 1 || x > b.map.w - 1 || y > b.map.h - 1 || !hullFits(b, u, U, x, y, a, null)) continue;
+    u.x = x; u.y = y; u.heading = a; u.shoved = (u.shoved || 0) + f; if (u.shoved < 9 || U.tracked || u.side === v.side) return true; break;
+  }
+  if (U.tracked || u.side === v.side) return false; flattenCar(b, u, U); return true;
+}
+// Nowhere to go with it, so over it: what is left is a heap that a man can lie behind.
+function flattenCar(b, u, U) {
+  u.state = 'destroyed'; u.hp = 0; const c = Math.cos(u.heading), s = Math.sin(u.heading);
+  for (let lx = 0.5 - U.len / 2; lx < U.len / 2; lx += 0.5) for (let ly = 0.5 - U.wid / 2; ly < U.wid / 2; ly += 0.5) {
+    const x = (u.x + lx * c - ly * s) | 0, y = (u.y + lx * s + ly * c) | 0; if (!b.map.inside(x, y) || TILES[b.map.tile(x, y)].solid || b.map.def(x, y).veh === Infinity || b.map.tile(x, y) === T.RUBBLE) continue;
+    b.map.set(x, y, T.RUBBLE); b.emit({ t: 'tile', x: x + 0.5, y: y + 0.5, vis: b.visAt(x + 0.5, y + 0.5) });
+  }
 }
 
 function moveVehicle(b, v, sq, dt) {
@@ -785,6 +810,7 @@ function moveVehicle(b, v, sq, dt) {
   // Do not drive over friends.
   if (top > 0) {
     const gap = clearAhead(b, v, D, dir, dt);
+    if (v.push) top = Math.min(top, b.squad(b.vehicle(v.push).squadId).def.vehicle.tracked ? 0.9 : 2.2);
     if (gap < 1.1) { top = 0; v.waited += dt; } else { if (gap < 7) top = Math.min(top, 1 + gap * 0.45); v.waited = Math.max(0, v.waited - dt * 0.5); }
     if (v.waited > 3.5) {
       v.waited = 0; v.stuckN++;
@@ -806,7 +832,8 @@ function moveVehicle(b, v, sq, dt) {
   let blocked = false;
   if (Math.abs(v.speed) > 0.03) {
     const nx = v.x + Math.cos(v.heading) * v.speed * dt, ny = v.y + Math.sin(v.heading) * v.speed * dt, crush = [];
-    if (hullFits(b, v, D, nx, ny, v.heading, crush) || !hullFits(b, v, D, v.x, v.y, v.heading, null)) { v.x = nx; v.y = ny; if (crush.length) flatten(b, v, D, crush); runOver(b, v, D); }
+    if (v.push && !pushAside(b, v, D, b.vehicle(v.push), dir, dt)) { blocked = true; v.speed = 0; }
+    else if (hullFits(b, v, D, nx, ny, v.heading, crush) || !hullFits(b, v, D, v.x, v.y, v.heading, null)) { v.x = nx; v.y = ny; if (crush.length) flatten(b, v, D, crush); runOver(b, v, D); }
     else { blocked = true; v.speed = 0; }
   }
   // Wedged against something: back off, look for another way, and in the end say so.

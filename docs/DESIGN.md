@@ -152,6 +152,8 @@ come down under you. Nobody has to order floors; "Stay downstairs" is the only c
 **Opening fire.** Whoever attacks may plan artillery, smoke and rockets before Begin. They land three to eight seconds after it. It pins two or three teams for half a
 minute and costs the defender one or two men, so it is worth having, and no more than that. The enemy and the lieutenant do the same, on what the map tells them.
 
+**Cars in the way.** A car that was left behind stops nobody on tracks. With room he drives round it, else he pushes it aside, and he drives over it when it is burnt out or cannot go anywhere. A tank moves another tank too, slowly. On wheels nobody pushes anything.
+
 **The start line.** Villages, farmland and all but the largest airfields have a line of old walls, trees and double hedges some 20 m in from the edge where the attacker comes in, with gaps of 8 m for vehicles. A task force that comes in from another side finds one there too. His lieutenant forms up behind it, where the fewest windows look at him. Everybody lies low and holds fire while the guns speak and the drone has a look. After 12 to 25 seconds the attack begins, or sooner when two teams are found out.
 
 **Farms.** On the two larger fields a farm is worth holding: stone walls where a fence stood, small walled closes against its sides, a dry ditch that wanders around it with rows of trees along parts of it, and a second line of sandbags on the side the attack comes from. The wide fields begin behind that. It serves whoever is there, so an attacker who gets into the ditch has it too.
