@@ -11,6 +11,7 @@ export const canFight = s => s.state === 'ok' || s.state === 'pinned';
 
 const SQUAD_EVERY = 5;           // squad-level thinking runs every 5 ticks (0.5 s)
 export const SHAKEN_BELOW = 40;  // squad morale below which orders are delayed or refused
+const NERVES = 10;               // seconds after the last shot near him in which a man may lose his head. Nobody jumps up and runs out of a quiet house
 const MAX_BREAKS = 3;            // a team that broke this often does not come back
 const GROUND = 54;               // morale a defender would lose with all of his places. Each one counts for its share
 const DESPAIR = 20, UNEASY = 40; // morale everybody loses when the whole force is about to give up, and the force morale at which that starts
@@ -24,7 +25,7 @@ const FIRE_NAMES = {
   aagun: 'anti-aircraft gun', heli_cannon: 'helicopter', heli_rocket: 'helicopter', rocket_heavy: 'rocket salvo',
 };
 // For these the men know where it lands, not where it comes from.
-const LANDS = new Set(['mortar', 'artillery', 'bomb', 'frag', 'charge', 'vehicle', 'heli_cannon', 'heli_rocket', 'rocket_heavy']);
+export const LANDS = new Set(['mortar', 'artillery', 'bomb', 'frag', 'charge', 'vehicle', 'heli_cannon', 'heli_rocket', 'rocket_heavy']);
 export const fireName = key => FIRE_NAMES[key] || 'enemy fire';
 
 export function placeName(b, x, y) {
@@ -209,7 +210,7 @@ function stepSoldier(b, s, sq, dt) {
 
   if (s.state === 'ok') {
     if (s.suppression > 60 + s.xp * 18 - (cover < 0.2 ? 6 : 0)) { s.state = 'pinned'; s.burst = 0; }
-    else if (s.morale < 24 && !s.crew && b.tick % 10 === s.beat && b.rng.chance(0.12 + (s.suppression > 40 ? 0.18 : 0))) {
+    else if (s.morale < 24 && !s.crew && quiet < NERVES && b.tick % 10 === s.beat && b.rng.chance(0.12 + (s.suppression > 40 ? 0.18 : 0))) {
       s.state = 'panicked'; s.panicUntil = b.time + b.rng.range(4, 9); s.path = null; s.dash = false; s.targetId = null; s.burst = 0;
     }
   } else if (s.state === 'pinned') {
@@ -367,7 +368,7 @@ export function updateStatus(b, sq, men = null) {
   if (sq.task) return setStatus(sq, 'moving', sq.task.text || 'Working');
   if (v ? Math.abs(v.speed) > 0.4 || ((v.path || v.give) && !o.done && v.state === 'ok') : !sq.settled && men.some(s => (s.moving || (s.path && !o.done)) && !s.dash)) {
     if (o.type === 'fire') return setStatus(sq, 'moving', `${v ? 'Driving' : 'Moving'} to get a clear shot`);
-    const past = v && v.lets && Math.abs(v.speed) < 0.4 && b.vehicle(v.lets.by); if (past) return setStatus(sq, 'moving', `Letting ${b.squad(past.squadId).name} past`);
+    const past = v && (v.give && v.give.parked ? b.vehicle(v.give.to) : v.lets && Math.abs(v.speed) < 0.4 && b.vehicle(v.lets.by)); if (past) return setStatus(sq, 'moving', `Letting ${b.squad(past.squadId).name} past`);
     const verb = VERBS[o.type] || 'Moving to';
     return setStatus(sq, 'moving', `${v ? 'Driving to' : verb} ${placeName(b, o.x, o.y)}`);
   }

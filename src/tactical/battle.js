@@ -347,7 +347,8 @@ export class Battle {
       if (cmd.queue && (!sq.order.done || sq.waiting) && !(sq.settled && !sq.waiting)) {
         if (by !== 'ai') this._sketch(sq, order, last);
         sq.queue.push(order);
-      } else { sq.queue.length = 0; this.startOrder(sq, order, by); }
+      } else if (hull && this.phase === 'live' && helpless(this, sq, order)) continue; // they say so, and go on with what they were told before
+      else { sq.queue.length = 0; this.startOrder(sq, order, by); }
       if (by !== 'ai') { updateStatus(this, sq); if (sq.note) this._noted(sq); } // the panel should not lag behind the click
     }
     return OK;
@@ -1045,7 +1046,7 @@ export class Battle {
         morale: clamp(def.morale + p.xp * 14 - (hurt ? 12 : 0) - 20 * (1 - supply), 10, 100), fatigue: 0, weapon: veh ? newWeapon(key, 0.35) : newWeapon(key, ammo), backup: heavy ? newWeapon(side === 'blue' ? 'smg' : 'rifle', 0.4 * ammo) : null,
         shells: key === 'mortar' ? newWeapon('smokeshell', ammo) : null, frags: veh ? 0 : def.frag + (extra ? 2 : 0), smokes: veh ? 0 : def.smoke + (extra ? 1 : 0), charges: def.charges && i < def.charges ? 1 : 0,
         moving: false, running: false, firingUntil: -9, targetId: null, kills: 0, crew: veh,
-        up: 0, climb: 0, foeIn: false, path: null, pi: 0, goal: null, slot: i, dash: false, crawl: false, rejoin: false, startAt: 0, stuck: 0, stuckN: 0, markX: 0, markY: 0, markAt: -9, squeezeUntil: 0, skirtAt: 0, aside: null, askAt: 0, runAt: 0, beat: rng.int(0, 9), nextSeek: 0, panicUntil: 0,
+        up: 0, climb: 0, foeIn: false, path: null, pi: 0, goal: null, slot: i, dash: false, crawl: false, rejoin: false, startAt: 0, stuck: 0, stuckN: 0, markX: 0, markY: 0, markAt: -9, squeezeUntil: 0, skirtAt: 0, rounds: null, eyesOn: 0, aside: null, askAt: 0, runAt: 0, beat: rng.int(0, 9), nextSeek: 0, panicUntil: 0,
         cover: 0, hitAt: -99, lookAt: 0, react: 0, since: 0, aim: null, lastAim: null, using: 0, killedBy: null, killedWith: null,
       };
       this.soldiers.push(s); this.index.soldiers[sid] = s; sq.soldierIds.push(sid); sq.men[p.id] = sid;
@@ -1058,7 +1059,7 @@ export class Battle {
       const v = {
         id: vid, squadId: id, side, type: roster.type, x: 0, y: 0, heading: 0, turret: 0, speed: 0, hp: D.hp * clamp(state.hp, 0.05, 1), maxHp: D.hp, startHp: D.hp * clamp(state.hp, 0.05, 1), state: state.immobile ? 'immobile' : 'ok', weapons: D.weapons.map(k => newWeapon(k, ammo)),
         reactive: kits.includes('reactive'), firingUntil: -9, targetId: null, smokes: D.armor.side > 15 ? 2 : 0, gone: false,
-        path: null, pi: 0, final: null, advance: null, evade: null, unstick: null, shun: null, stuck: 0, stuckN: 0, squeeze: 0, slid: 0, slidAt: null, waited: 0, wedged: false, backing: false, behind: null, held: null, hit: null, calm: false, give: null, lets: null, round: null, roomAt: 0, beside: false, lookAt: 0, react: 0, since: 0, aim: null, lastAim: null, lastHitBy: null, killedBy: null, killCause: null, lamedBy: null, leaveTries: 0,
+        path: null, pi: 0, final: null, advance: null, evade: null, unstick: null, shun: null, stuck: 0, stuckN: 0, squeeze: 0, slid: 0, slidAt: null, waited: 0, wedged: false, backing: false, behind: null, held: null, hit: null, calm: false, give: null, lets: null, round: null, roomAt: 0, askAt: 0, asked: null, fixed: 0, went: null, left: null, pin: null, known: false, blind: null, open: false, openAt: -9, beside: false, lookAt: 0, react: 0, since: 0, aim: null, lastAim: null, lastHitBy: null, killedBy: null, killCause: null, lamedBy: null, leaveTries: 0,
       };
       this.vehicles.push(v); this.index.vehicles[vid] = v; sq.vehicleId = vid; sq.ammo = vehicleAmmo(v);
     }

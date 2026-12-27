@@ -20,7 +20,7 @@ const inOrder = (p, q) => (p.groupId === q.groupId ? tagOf(p) - tagOf(q) || p.nu
 const trouble = key => (MARK[key] && key !== 'reloading' ? key : null), runsDry = q => !q.stores && !(q.filling > 0) && q.ammo !== undefined && q.ammo < LOW;
 
 export class Ours {
-  constructor(view) { this.view = view; this.banks = null; this.packs = new Map(); this.stack = []; this.away = new Map(); this.middle = new Map(); this.faces = new Map(); }
+  constructor(view) { this.view = view; this.banks = null; this.packs = new Map(); this.stack = []; this.away = new Map(); this.middle = new Map(); this.faces = new Map(); this.signs = new Map(); }
   dispose() { this.faces.clear(); for (const k of this.banks || []) k.dispose(); this.banks = null; this.packs.clear(); this.stack = []; }
 
   // ---------- lines ----------
@@ -135,10 +135,16 @@ export class Ours {
     // What is wrong with them hangs on the side, so the plate stays where it is.
     if (o.mark && (one || name)) { ctx.globalAlpha = v.base * 0.9; ctx.fillStyle = DARK; ctx.beginPath(); ctx.roundRect(w + (sel || hover ? 2 : 1), 0, 16, H, 2); ctx.fill(); ctx.globalAlpha = v.base; const mx = w + 9; if (o.mark === 'dry') v.cartridge(ctx, mx, H / 2); else v.stateMark(ctx, o.mark, mx, H / 2, q); }
     else if (o.mark === 'dry') v.cartridge(ctx, w - 4, H / 2 - 1);
-    if (o.hid && !o.mark) { const next = p => p.id !== q.id && p.x < x + (w + 18) * k && p.x + p.w > x + w * k && p.y < y + H * k && p.y + p.h > y; if ((one || name) && !v.hits.some(next)) this.eye(ctx, w + (sel || hover ? 2 : 1), 0, 16, H); else this.eye(ctx, w / 2 - 8, -6, 16, 9); }
+    if (o.hid && !o.mark) this.eye(ctx, ...this.room(q, x, y, w, sel || hover ? 2 : 1, one || name, tip && tip[3] < 0)); else this.signs.delete(q.id);
     ctx.globalAlpha = v.base; ctx.restore();
   }
-  // They are hidden, and nothing is wrong: a crossed-out eye where trouble hangs, and on a shared plate, or where a neighbour is in the way, on its upper edge.
+  // They are hidden, and nothing is wrong: a crossed-out eye where trouble hangs, and on a shared plate, or where another plate or the name of a place is in the way, on its upper edge or
+  // under it, first where its arrow is not. Never on the number, and it stays where it is until there is something in the way.
+  room(q, x, y, w, gap, alone, up) {
+    const v = this.view, k = this.k, all = { side: [w + gap, 0, 16, H], top: [w / 2 - 8, -gap - 8, 16, 9], foot: [w / 2 - 8, H + gap - 1, 16, 9] }, order = [...(alone ? ['side'] : []), ...(up ? ['foot', 'top'] : ['top', 'foot'])], was = v.pan && this.signs.get(q.id);
+    const free = (at, m) => { const [a, b, p, h] = all[at], l = x + a * k - m, t = y + b * k - m, r = l + p * k + 2 * m, d = t + h * k + 2 * m; return !v.hits.some(o => o.id !== q.id && o.x < r && o.x + o.w > l && o.y < d && o.y + o.h > t) && !v.words.some(([e, f, g, u]) => e < r && e + g > l && f < d && f + u > t); };
+    const at = order.find(s => free(s, !was || s === was ? 0 : 3)) || order.find(s => free(s, 0)) || order[order.length - 2]; this.signs.set(q.id, at); return all[at];
+  }
   eye(ctx, x, y, w, h) { const v = this.view; ctx.globalAlpha = v.base * 0.8; ctx.fillStyle = DARK; ctx.beginPath(); ctx.roundRect(x, y, w, h, 2); ctx.fill(); ctx.globalAlpha = v.base * 0.92; v.posts.sign(ctx, 'hides', x + w / 2, y + h / 2, h > 9 ? 12 : 10); }
   // White on the colour, with a hair of dark behind it, because some of these colours are light.
   write(g, q, text, w, sign, base, font = `600 13px ${CAPS}`) {

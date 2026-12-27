@@ -6,7 +6,7 @@ import { clamp, lerp, dist, dist2, angleTo, angleDiff, turnToward, compass } fro
 import { noise2, hashSeed } from '../core/rng.js';
 import { T, TILES } from '../data/tiles.js';
 import { WEAPONS } from '../data/weapons.js';
-import { nearestOpen } from './path.js';
+import { findPath, nearestOpen } from './path.js';
 import { noteSound } from './intel.js';
 import { onField, canFight, suppress, onCasualty, onKill, onVehicleLost, leftEmpty, placeName, fireText, describeCause } from './morale.js';
 import { crewed, menOf, bears, canBear, backAway, lostLine } from './movement.js';
@@ -27,6 +27,7 @@ const VOLLEY = 0.55;               // pauses between two bursts
 const RANGING = 10, FIRST = 0.2;   // seconds until the aim is as good as it gets, for a man of middling experience, and how much of it the first round has
 const FAR = 0.55;                  // what a hundred metres and more take off it for good
 const LYING = 4, ALERT = 2;        // seconds they must have been lying there, and after which an enemy who is already in a fight is no longer surprised
+const HUNT = 12;                   // seconds more before they look for the next spot with a view, for every time they did after the first
 const FIRE_ORDER_TIME = 60;        // seconds of suppressive fire on a spot before the team saves its ammunition
 const MISSION_ROUNDS = 9;          // mortar rounds per fire order
 const HEAT = new Set(['rpg', 'atgm', 'tankgun']); // what gets through armour ruins everything behind it
@@ -127,6 +128,7 @@ export function hurt(b, s, dmg, cause) {
   onCasualty(b, s, fatal, cause);
 }
 
+const SOUND = 0.7; // as good as whole: this part of what it had
 function lame(b, v, cause) {
   if (v.state !== 'ok') return;
   v.state = 'immobile'; v.speed = 0; v.path = null; v.evade = null; v.unstick = null; v.give = null; v.lamedBy = { x: cause.x, y: cause.y, weapon: cause.weapon };
@@ -145,7 +147,7 @@ export function hitVehicle(b, v, key, cause, { pen, dmg, top = false } = {}) {
     b.radio(sq, 'reactive', ['reactive armour took that one, we have no more of it'], 'warn', { x: v.x, y: v.y, force: true });
     return 'reactive';
   }
-  const crew = menOf(b, sq).filter(s => s.crew);
+  const crew = menOf(b, sq).filter(s => s.crew), shrugs = pen < armourOf(b, v).rear && v.hp > v.maxHp * SOUND; // a tank that is as good as whole does not give up its place for an autocannon
   // Pickups have no roof: even rifle bullets find somebody now and then, but they do not stop the truck.
   if (bullet && armour <= 5 && crew.length && rng.chance(pen > armour ? 0.12 : 0.07)) hurt(b, rng.pick(crew), W.dmg * rng.range(0.6, 1.3), cause);
   for (const s of crew) suppress(b, s, W ? W.supp : 30, cause);
@@ -154,7 +156,7 @@ export function hitVehicle(b, v, key, cause, { pen, dmg, top = false } = {}) {
     if (!bullet && pen >= 60) {
       v.hp = Math.max(1, v.hp - dmg * (HEAT.has(key) ? 0.14 : 0.04));
       if (rng.chance(HEAT.has(key) ? 0.24 : 0.05)) lame(b, v, cause); // tracks and sights are not armoured
-      if (pen > armour * 0.25) backAway(b, v, cause);
+      if (pen > armour * 0.25 && !shrugs) backAway(b, v, cause);
     }
     return 'stopped';
   }
@@ -167,7 +169,7 @@ export function hitVehicle(b, v, key, cause, { pen, dmg, top = false } = {}) {
   }
   if (v.hp <= 0 || (HEAT.has(key) && rng.chance(0.16))) { destroyVehicle(b, v, cause, HEAT.has(key) || rng.chance(0.3)); return 'through'; }
   if (rng.chance(bullet ? 0.03 : HEAT.has(key) ? 0.34 : 0.08)) lame(b, v, cause);
-  if (!bullet || harm > v.maxHp * 0.08) backAway(b, v, cause);
+  if ((!bullet || harm > v.maxHp * 0.08) && !shrugs) backAway(b, v, cause);
   return 'through';
 }
 
@@ -210,9 +212,25 @@ function bailOut(b, v, sq, crew, cause) {
     at = at || nearestOpen(b.map, v.x, v.y, 'inf', 14) || { x: v.x, y: v.y }; used.push(at);
     s.crew = false; s.x = at.x; s.y = at.y; s.stance = 'crouch'; s.cover = 0; s.goal = { x: at.x, y: at.y }; s.path = null; s.hitAt = b.time; s.slot = i;
   });
-  b.holdHere(sq);
+  b.holdHere(sq); getAway(b, v, sq, away, cause);
   const place = placeName(b, v.x, v.y); // nobody claims a hit that never came
   b.radio(sq, 'bail', cause.weapon ? [`we are hit, bailing out near ${place}`, `vehicle is gone, crew is out near ${place}`] : [`leaving the vehicle near ${place}, we go on foot`], 'bad', { x: v.x, y: v.y, force: true });
+}
+// Beside a wreck that burns, and that everybody shoots at, is no place to wait for an order. So they run for cover by themselves, 15 to 25 m off and away from who shot them. Whatever they are told goes before it.
+function getAway(b, v, sq, away, cause) {
+  const map = b.map, me = menOf(b, sq)[0], bad = b.sides[sq.side].contacts.filter(c => c.confidence > 0.3 && !c.heard), list = []; if (b.phase !== 'live' || !me) return;
+  for (const r of [16, 20, 24]) for (const turn of [0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1, 1.5, -1.5]) {
+    const at = nearestOpen(map, v.x + Math.cos(away + turn) * r, v.y + Math.sin(away + turn) * r, 'inf', 3), far = at ? dist(at.x, at.y, v.x, v.y) : 0; if (far < 14 || far > 26) continue;
+    let k = map.coverScore(at.x, at.y, cause) + (map.los(cause.x, cause.y, at.x, at.y) > 0.1 ? 0 : 1) + (map.buildingAt(at.x, at.y) >= 0 ? 0.4 : 0) - Math.abs(turn) * 0.2 - r * 0.02;
+    for (const c of bad) { const d = dist(c.x, c.y, at.x, at.y); if (d < 35) k -= 2 * (1 - d / 35); else if (d < 140 && map.los(c.x, c.y, at.x, at.y) > 0.1) k -= 0.3; }
+    list.push({ k, at });
+  }
+  list.sort((p, q) => q.k - p.k);
+  for (const { at } of list.slice(0, 4)) {
+    const way = findPath(map, me.x, me.y, at.x, at.y, { mode: 'inf', maxNodes: 4000 }), end = way && way[way.length - 1]; if (!end || dist(end.x, end.y, at.x, at.y) > 2) continue;
+    let far = dist(me.x, me.y, way[0].x, way[0].y); for (let i = 1; i < way.length; i++) far += dist(way[i - 1].x, way[i - 1].y, way[i].x, way[i].y); if (far > 40) continue;
+    sq.order = { type: 'fast', x: at.x, y: at.y, contactId: null, facing: angleTo(at.x, at.y, cause.x, cause.y), path: null, goCode: null, issuedAt: b.time, startedAt: b.time, why: 'crew' }; sq.settled = false; sq.needPlan = true; return;
+  }
 }
 // The crew gives the vehicle up: it still stands there, empty.
 export function abandon(b, v, sq, cause) {
@@ -479,12 +497,12 @@ function seenBy(b, side) {
   return out;
 }
 
-const best3 = [null, null, null], score3 = [0, 0, 0];
+const cands = [], worth = []; // scratch, used by one shooter after the other
 function pickTarget(b, sh, sq, key, foes, current, minSight = 0.08) {
   const W = WEAPONS[key], launcher = isLauncher(key), cannon = W.kind === 'shell', o = sq.order, rear = (sq.def.role === 'mortar' || sq.def.drone) && o.type !== 'fire'; // these do not give themselves away for a long shot
   const reach = rear ? 50 : W.kind === 'bullet' ? W.range * 1.03 : W.range;
   const focus = o.type === 'fire' && !o.done ? o : null;
-  best3.fill(null); score3.fill(0);
+  cands.length = worth.length = 0;
   for (const f of foes) {
     const e = f.o, d = dist(sh.x, sh.y, e.x, e.y); if (d > reach || d < W.minRange) continue;
     let v = 60 / (d + 12);
@@ -503,12 +521,12 @@ function pickTarget(b, sh, sq, key, foes, current, minSight = 0.08) {
     if (v <= 0) continue;
     if (f.id === current) v *= 1.6; else if (f.on >= ENOUGH && d > 25) v *= 0.4; // six rifles are enough for one man, there are others
     if (focus && (f.id === current ? 16 : 13) > dist(e.x, e.y, focus.x, focus.y)) v *= 4;
-    if (v > score3[0]) { best3[2] = best3[1]; score3[2] = score3[1]; best3[1] = best3[0]; score3[1] = score3[0]; best3[0] = f; score3[0] = v; }
-    else if (v > score3[1]) { best3[2] = best3[1]; score3[2] = score3[1]; best3[1] = f; score3[1] = v; }
-    else if (v > score3[2]) { best3[2] = f; score3[2] = v; }
+    cands.push(f); worth.push(v);
   }
-  for (const f of best3) {
-    if (!f) break;
+  // The best one first, and when a house stands before him the next, until there is one he really sees. A launcher looks no further than the third man: down there it would only find somebody to waste a rocket on.
+  for (let n = 0; ; n++) {
+    let k = -1, top = 0; for (let i = 0; i < worth.length; i++) if (worth[i] > top) { top = worth[i]; k = i; }
+    if (k < 0) break; const f = cands[k]; worth[k] = 0; if (launcher && n > 2 && !f.veh) continue;
     const sight = losBetween(b.map, sh, f.o);
     if (sight > minSight && !stopBetween(b.map, sh, f.o)) return { e: f.o, veh: f.veh, id: f.id, sight, d: dist(sh.x, sh.y, f.o.x, f.o.y) };
   }
@@ -520,6 +538,12 @@ export function friendsNear(b, side, x, y, r) {
   for (const s of b.soldiers) if (s.side === side && !s.crew && s.state !== 'dead' && s.state !== 'gone' && dist2(s.x, s.y, x, y) < r * r) return true;
   for (const v of b.vehicles) if (v.side === side && crewed(v) && dist2(v.x, v.y, x, y) < r * r) return true;
   return false;
+}
+
+// A round at armour goes off against its hull, on our side of it. Men further from there than this come to no harm, and that tank may do them some. Hulls, his own as well, keep the old distance.
+function ownNear(b, v, e, blast) {
+  const a = angleTo(e.x, e.y, v.x, v.y), x = e.x + Math.cos(a) * 2.5, y = e.y + Math.sin(a) * 2.5, r = blast + 1.5, R = blast + 4;
+  return b.soldiers.some(s => s.side === v.side && !s.crew && s.state !== 'dead' && s.state !== 'gone' && dist2(s.x, s.y, x, y) < r * r) || b.vehicles.some(u => u.side === v.side && crewed(u) && dist2(u.x, u.y, e.x, e.y) < R * R);
 }
 
 // ---- Fire orders at armour ------------------------------------------------------------------------------------------
@@ -540,8 +564,9 @@ export function helpless(b, sq, o) {
   if (!o.hull || sq.def.drone) return false; const v = hullInSight(b, sq, o); if (!v && o.hull !== 'tank') return false;
   const car = sq.vehicleId && !sq.dismounted ? b.vehicle(sq.vehicleId) : null, guns = car ? car.weapons : menOf(b, sq).flatMap(s => [s.weapon, s.backup]).filter(Boolean);
   if (guns.some(w => !empty(w) && harms(b, w.key, o.hull, v))) return false;
-  const what = o.hull === 'tank' ? 'a tank' : 'that vehicle';
-  b.radio(sq, 'helpless', [`we have nothing that hurts ${what}`, `our rounds only bounce off ${what}, staying down`], 'warn', { x: o.x, y: o.y, every: o.by === 'ai' ? 90 : 6, force: o.by !== 'ai' });
+  const what = o.hull === 'tank' ? 'a tank' : 'that vehicle', now = sq.order, goes = now !== o && !now.done && !sq.waiting && (now.type === 'move' || now.type === 'fast' || now.type === 'sneak'); // asked before they take the order: they go on with what they were doing
+  const then = goes ? (car ? 'driving on' : 'going on') : car ? 'we stay where we are' : 'staying down';
+  b.radio(sq, 'helpless', [`we have nothing that hurts ${what}, ${then}`, `our rounds only bounce off ${what}, ${then}`], 'warn', { x: o.x, y: o.y, every: o.by === 'ai' ? 90 : 3, force: o.by !== 'ai' });
   return true;
 }
 
@@ -626,7 +651,7 @@ function stepSoldier(b, s, sq, dt, foes) {
     if ((!t || empty(w)) && s.backup && !empty(s.backup)) { const alt = pickTarget(b, s, sq, s.backup.key, foes, s.targetId); if (alt) { t = alt; use = s.backup; } }
     else if (empty(w) && !s.backup) t = null;
   }
-  if (t && holdsFire(b, sq, t, t.veh && use === w && isLauncher(w.key) ? AMBUSH_RANGE_AT : closeTeam(sq) ? AMBUSH_RANGE_CLOSE : AMBUSH_RANGE)) { s.facing = turnToward(s.facing, angleTo(s.x, s.y, t.e.x, t.e.y), 1.5); t = null; s.targetId = null; s.aim = null; return; }
+  if (t && holdsFire(b, sq, t, t.veh && use === w && isLauncher(w.key) ? AMBUSH_RANGE_AT : closeTeam(sq) ? AMBUSH_RANGE_CLOSE : AMBUSH_RANGE)) { s.facing = turnToward(s.facing, angleTo(s.x, s.y, t.e.x, t.e.y), 1.5); s.eyesOn = now + 3; t = null; s.targetId = null; s.aim = null; return; }
   if (t) {
     if (type !== 'fast' && type !== 'retreat') sq.contactUntil = Math.max(sq.contactUntil, now + 3);
     sq.firingAt = { x: t.e.x, y: t.e.y };
@@ -770,7 +795,8 @@ function stepVehicle(b, v, sq, dt, foes) {
   // The big gun: armour first, then men in cover or in a bunch. Never with our own people next to it.
   if (off < (main.key === 'tankgun' ? 0.05 : 0.12) && d <= M.range * 1.05 && !aim.brief) {
     const shell = M.kind === 'shell', arm = aim.veh ? armourOf(b, aim.e)[armourFacing(aim.e, v.x, v.y)] : 0;
-    let ok = !empty(main) && (!shell || !friendsNear(b, v.side, tx, ty, M.blast + (main.key === 'tankgun' ? 4 : 1.5)));
+    const armour = aim.veh && main.key === 'tankgun', ours = shell && !empty(main) && (armour ? ownNear(b, v, aim.e, M.blast) : friendsNear(b, v.side, tx, ty, M.blast + (main.key === 'tankgun' ? 4 : 1.5))); let ok = !empty(main) && !ours;
+    if (ours && armour && d > 11 && M.pen >= arm * 0.6 && main.reload <= 0 && main.mag > 0 && main.cool <= 0) b.radio(sq, 'ownmen', ['holding fire, our own men are next to it', 'we cannot shoot, our own men are too close to it'], 'warn', { x: tx, y: ty, every: o.by === 'ai' ? 90 : 25, force: o.by !== 'ai' });
     if (ok && main.key === 'tankgun') {
       if (d < 8) ok = false;
       if (aim.e && !aim.veh) ok = main.ammo + main.mag > 6 && (aim.e.cover > 0.35 || b.map.buildingAt(tx, ty) >= 0 || b.rng.chance(0.02)) && !sh.running;
@@ -797,7 +823,7 @@ function stepJobs(b, sq, dt) {
   if (sq.task) { if (sq.task.kind === 'breach') stepBreach(b, sq, men, dt); return; }
   if (o.contactId && (o.type === 'fire' || o.type === 'smoke')) { // follow what we believe, also when that is wrong
     const c = b.sides[sq.side].contacts.find(k => k.id === o.contactId); if (c && (o.type !== 'smoke')) { o.x = c.x; o.y = c.y; o.hull = c.kind === 'tank' || c.kind === 'vehicle' ? c.kind : null; }
-    if (!v && o.type === 'fire' && !sq.pinned && now - sq.planAt > 4 && lostLine(b, men, o)) { sq.needPlan = true; return; } // look for another spot
+    if (!v && o.type === 'fire' && !sq.pinned && now - sq.planAt > 4 + HUNT * Math.max(0, (o.hunts || 0) - 1) && lostLine(b, men, o)) { sq.needPlan = true; return; } // look for another spot. Every time a little later: who runs after a target that comes and goes shoots at nothing
   }
   if (o.type === 'smoke') { if (v) popSmoke(b, sq, v, o); else throwSmoke(b, sq, men, o); return; }
   if (o.type !== 'fire') return;
@@ -929,8 +955,9 @@ function stepBreach(b, sq, men, dt) {
   if (map.walkable(t.x, t.y) && t.phase !== 'enter') { enterBreach(b, sq, t); return; } // somebody else opened it
   if (t.phase === 'approach') {
     if (!onField(p) || p.charges <= 0) { // next man
-      p = men.filter(s => s.charges > 0 && s.state === 'ok')[0];
-      if (!p) { b.radio(sq, 'nocharge', ['we cannot blow that wall any more'], 'warn'); sq.task = null; b.finishOrder(sq); return; }
+      const able = men.filter(s => s.charges > 0); p = able.find(s => s.state === 'ok');
+      if (!p && able.length) return; // they lie pinned: the order stands until one of them can move again
+      if (!p) { b.radio(sq, 'nocharge', ['we cannot blow that wall any more, nobody has a charge left'], 'warn', { x: t.x, y: t.y, every: 3, force: true }); sq.task = null; b.finishOrder(sq); return; }
       t.planterId = p.id; sq.needPlan = true; return;
     }
     const d = dist(p.x, p.y, t.px, t.py);

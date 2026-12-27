@@ -214,4 +214,4 @@ test('a battle with such orders comes back from its log', () => {
   assert.equal(spots.length, 3); b.command('blue', { type: 'deploy', squadId: p.id, x: b.sides.blue.zone.x + 6, y: 96 }); b.command('blue', { type: 'begin' }); tell(b, p, 'move', spots[0].x, spots[0].y); tell(b, q, 'ambush', spots[1].x, spots[1].y); run(b, 30); tell(b, p, 'sneak', spots[2].x, spots[2].y, { queue: true }); run(b, 60);
   const back = Battle.replay(b.spec, b.log.filter(e => e.by !== 'ai'), { until: b.time }); assert.equal(fingerprint(back), fingerprint(b));
 });
-test('old battles are not run again by the new rules', () => { assert.equal(pack({ world: createWorld(3, { size: 'small' }) }).rules, 11); assert.ok(reachable(new BattleMap(), 1, 1, 5, 5) && nearestOpen(new BattleMap(), 3, 3)); });
+test('old battles are not run again by the new rules', () => { assert.equal(pack({ world: createWorld(3, { size: 'small' }) }).rules, 12); assert.ok(reachable(new BattleMap(), 1, 1, 5, 5) && nearestOpen(new BattleMap(), 3, 3)); });

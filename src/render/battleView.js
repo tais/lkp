@@ -64,9 +64,9 @@ function groundMarks(rec, map) {
 export class BattleView {
   constructor(battle) {
     this.battle = battle; this.spec = battle.spec || {}; this.terrain = null; this.bank = null; this.fx = null; this.xf = null;
-    this.motion = new Map(); this.marks = new Map(); this.seen = new Map(); this.labels = new Map(); this.slides = new Map(); this.placed = []; this.hits = [];
+    this.motion = new Map(); this.marks = new Map(); this.seen = new Map(); this.labels = new Map(); this.slides = new Map(); this.placed = []; this.hits = []; this.words = []; // words: where names of places are written, [x, y, w, h]
     this.simTime = -1; this.since = 0; this.tickLen = 0.1; this.lookIn = 0; this.time = 0; this.disposed = false; this.replayLast = null;
-    this.replaying = false; this.widths = new Map(); this.sights = new Map(); this.sky = null;
+    this.replaying = false; this.widths = new Map(); this.sights = new Map(); this.lengths = new Map(); this.sky = null;
     // The ground as the battle began. This view may be opened much later, and the countryside around it is painted from it too.
     if (battle.map) keepOpening(battle.map);
     this.stores = new Supplies(battle); this.crowd = false; this.ours = new Ours(this); this.routes = new Routes(this); this.posts = new Posts(this);
@@ -107,7 +107,7 @@ export class BattleView {
       cw = ctx.canvas ? ctx.canvas.width / dpr : 1440, ch = ctx.canvas ? ctx.canvas.height / dpr : 900;
     const old = this.xf; this.pan = old && old.scale === xf.scale && Math.abs(xf.ox - old.ox) + Math.abs(xf.oy - old.oy) < 90 ? [xf.ox - old.ox, xf.oy - old.oy] : null; this.frameNo = (this.frameNo || 0) + 1;   // pan: how the picture moved since the last frame, null after a zoom or a jump
     this.xf = { ox: xf.ox, oy: xf.oy, scale: xf.scale }; this.dpr = dpr; this.w = cw; this.h = ch; this.base = ctx.globalAlpha; this.dt = dt;
-    this.time += dt; this.hits.length = 0; this.covers = (view && view.covers) || []; this.placed = [...this.covers]; // nothing should be written under a panel
+    this.time += dt; this.hits.length = this.words.length = 0; this.covers = (view && view.covers) || []; this.placed = [...this.covers]; // nothing should be written under a panel
     this.v = { x0: -xf.ox / xf.scale, y0: -xf.oy / xf.scale, x1: (cw - xf.ox) / xf.scale, y1: (ch - xf.oy) / xf.scale };
     // Figures shrink more slowly than the map, so a man is still a man when the whole village fits on screen.
     const s = xf.scale; this.man = s >= 12 ? s : 12 * Math.pow(s / 12, 0.45); this.car = s >= 6 ? s : 6 * Math.pow(s / 6, 0.55);
@@ -430,9 +430,9 @@ export class BattleView {
     for (const [n, x, y] of list) {
       if (!this.onScreen(x, y, 6)) continue; const X = this.X(x), Y = this.Y(y), t = n.replace(/^the /, '').toUpperCase();
       ctx.globalAlpha = this.base * 0.6; ctx.strokeStyle = 'rgba(28,31,26,0.75)'; ctx.lineWidth = 3; ctx.strokeText(t, X, Y);
-      ctx.globalAlpha = this.base * 0.85; ctx.fillStyle = PAPER; ctx.fillText(t, X, Y);
+      ctx.globalAlpha = this.base * 0.85; ctx.fillStyle = PAPER; ctx.fillText(t, X, Y); const w = this.lengths.get(t + fs) || ctx.measureText(t).width; this.lengths.set(t + fs, w); this.words.push([X - w / 2, Y - fs * 0.45, w, fs * 0.9]);
     }
-    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px'; ctx.restore();
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px'; ctx.restore(); if (this.lengths.size > 300) this.lengths.clear();
   }
 
   // ---------- what we intend ----------
@@ -628,7 +628,7 @@ export class BattleView {
     if (b.phase !== 'deploy' || !this.zoneAt) return;
     this.zoneNames.forEach((z, i) => {
       const { x, y, x0, x1 } = z, w = Math.ceil(this.widthOf(ctx, z.text, 14) * 18 / 14) + 12, beside = [x1 + 76 - x + w / 2 + 4, 0], before = [x0 - 76 - x - w / 2 - 4, 0], steps = [0, 70, -70, 140, -140, 210, -210, 280, -280].filter(k => !k || (x + k > x0 && x + k < x1)).map(k => [k, 0]); // along the edge, past the names of places
-      [z.x, z.y] = this.fit(x, y, w, 22, [...steps, beside, [beside[0], 26], before, [before[0], 26]], 'zone' + i); // a narrow zone half under a panel: beside it
+      [z.x, z.y] = this.fit(x, y, w, 22, [...steps, beside, [beside[0], 26], before, [before[0], 26]], 'zone' + i); this.words.push([z.x - w / 2 + 6, z.y - 8, w - 12, 16, true]); // a narrow zone half under a panel: beside it. true: it is written over everything, see draw()
     });
   }
   cartridge(ctx, x, y) { ctx.fillStyle = AMBER; ctx.fillRect(x - 1.3, y - 1.5, 2.6, 5.5); ctx.beginPath(); ctx.moveTo(x - 1.3, y - 2); ctx.lineTo(x, y - 5); ctx.lineTo(x + 1.3, y - 2); ctx.closePath(); ctx.fill(); }   // short of ammunition

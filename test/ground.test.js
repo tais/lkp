@@ -89,7 +89,7 @@ test('the start: vehicles let the men go first, and nobody forms up in full view
   for (const [i, kind] of KINDS.entries()) for (const attacker of ['blue', 'red']) {
     const b = new Battle(makeSpec({ kind, seed: 81 + i, attacker })), C = b.commanders[attacker]; assert.ok(C.eyes, 'has looked at the map'); for (const q of b.squadsOf(attacker)) { n++; const c = Math.floor(q.y / 8) * 32 + Math.floor(q.x / 8); if (C.eyes[c] > 0.6) seen++; }
     for (const side of ['blue', 'red']) b.command(side, { type: 'delegate', on: true }); b.command('blue', { type: 'begin' }); run(b, 46); const orders = b.log.filter(l => l.side === attacker && l.cmd.type === 'order');
-    const men = orders.find(l => b.squad(l.cmd.squadIds[0]).kind !== 'vehicle'); assert.ok(men, `${kind}: nobody goes`); for (const l of orders) if (b.squad(l.cmd.squadIds[0]).kind === 'vehicle') assert.ok(l.tick >= men.tick, `${kind}: engines at ${l.tick / 10} s, men at ${men.tick / 10} s`);
+    const men = orders.find(l => b.squad(l.cmd.squadIds[0]).kind !== 'vehicle'); assert.ok(men, `${kind}: nobody goes`); for (const l of orders) if (b.squad(l.cmd.squadIds[0]).kind === 'vehicle' && !b.squad(l.cmd.squadIds[0]).def.stores /* a supply truck that is shot at gets out of there, that is no start */) assert.ok(l.tick >= men.tick, `${kind}: engines at ${l.tick / 10} s, men at ${men.tick / 10} s`);
   }
   assert.ok(seen < n * 0.25, `${seen} of ${n} teams in full view`);
 });

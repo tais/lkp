@@ -389,7 +389,7 @@ class Commander {
   // `list` is a whole sequence: the first order replaces what the squad was doing, the rest are queued behind it.
   // A squad that is already carrying out this very plan is left in peace.
   give(s, list, { force = false, tol = 6 } = {}) {
-    const now = this.b.time, end = list[list.length - 1], L = this.last[s.id], o = s.sq.order; if (this.ducking(s)) return false; // running from shells: any order would stop them in the open
+    const now = this.b.time, end = list[list.length - 1], L = this.last[s.id], o = s.sq.order; if (this.ducking(s) || (o && o.why === 'crew' && !o.done && now - o.issuedAt < 20)) return false; // running from shells, or from their burning vehicle: any order would stop them in the open
     // After a fire order they went back to their post by themselves: telling them again would only make them get up and look for a place.
     if (list.length === 1 && s.sq.settled && o && o.type === end.order && !o.done && (end.order === 'defend' || end.order === 'ambush') && dist(o.x, o.y, end.x, end.y) < tol && Math.abs(angleDiff(o.facing ?? end.facing ?? 0, end.facing ?? o.facing ?? 0)) < 0.6) {
       this.last[s.id] = { order: end.order, x: end.x, y: end.y, contactId: end.contactId, t: L ? L.t : now }; return false;

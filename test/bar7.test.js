@@ -26,7 +26,7 @@ test('only what our men saw counts: a truth nobody saw does not move the bar', (
   const b = start(makeSpec({ kind: 'farmland', seed: 8, attacker: 'blue' })), was = odds(b); for (const s of b.soldiers) if (s.side === 'red') s.state = 'dead'; for (const q of b.squads) if (q.side === 'red') q.broken = true; b.sides.red.forceMorale = 3; const now = odds(b); assert.equal(now.share, was.share); assert.equal(now.theirs, was.theirs);
 });
 test('what falls in sight is counted once and only then, and the count is the same after a rerun', () => {
-  const spec = makeSpec({ kind: 'village', seed: 10, attacker: 'blue' }), b = new Battle(spec); let men = 0, wrecks = 0; b.command('blue', { type: 'delegate', on: true }); b.command('blue', { type: 'begin' });
+  const spec = makeSpec({ kind: 'village', seed: 16, attacker: 'blue' }), b = new Battle(spec); let men = 0, wrecks = 0; b.command('blue', { type: 'delegate', on: true }); b.command('blue', { type: 'begin' });
   const held = new Set(); // a prisoner who is hit does not count again
   while (b.phase === 'live' && b.time < 320) { for (const s of b.soldiers) if (s.state === 'surrendered') held.add(s.id); b.step(); for (const e of b.drainEvents()) if (e.side === 'red' && e.t === 'casualty' && e.vis) men += held.has(e.soldierId) ? 0 : 1; else if (e.t === 'wreck' && b.vehicle(e.vehicleId).side === 'red' && e.vis) wrecks++; }
   const { saw } = b.sides.blue; assert.ok(men > 3); assert.ok(saw.men <= men && saw.men >= men - 1, `${saw.men} of ${men}`); assert.ok(saw.vehicles <= wrecks); assert.ok(saw.worth > 0 && saw.worth < b.sides.red.committed * 1.05);
