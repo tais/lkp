@@ -126,7 +126,7 @@ export class Routes {
     if (type === 'fire') { const at = mark || cue || { x, y }; for (const q of team) this.sight(ctx, q, at.x, at.y, mark ? null : [tx, ty], team.length === 1, L); ctx.restore(); return; }
     // Many squads going to one place are one arrow, as long as nothing has been ordered yet.
     for (const q of cue && team.length > FEW ? [mid] : team) { const x0 = v.X(q.x), y0 = v.Y(q.y), d = Math.hypot(tx - x0, ty - y0); if (d < 24) continue; const skip = Math.min(q === mid ? 0 : v.man * 0.8, d / 2); if (type === 'smoke') this.shot(ctx, x0, y0, tx, ty, type, L, skip); else this.way(ctx, wayOf([[x0, y0], [tx, ty]], skip), type, L); }
-    if (RESTS.has(type)) this.arc(ctx, tx, ty, this.reach, aim ? aim.facing : Math.atan2(ty - v.Y(mid.y), tx - v.X(mid.x)), type, L); ctx.restore();
+    if (RESTS.has(type)) this.arc(ctx, tx, ty, this.reach, this.face = aim ? aim.facing : Math.atan2(ty - v.Y(mid.y), tx - v.X(mid.x)), type, L); ctx.restore();
   }
   // From the man with the best line to the spot: orange as far as a bullet gets, then a bar across it and red dashes for the rest. mouse: where the note goes.
   sight(ctx, q, x, y, mouse, note, L) {

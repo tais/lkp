@@ -34,3 +34,21 @@ export const MENU_SIGNS = {
   day: svg('<circle cx="12" cy="12" r="4"/>' + p('M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7')),
   night: svg(p('M19.5 14.6A8 8 0 0 1 9.4 4.5a8 8 0 1 0 10.1 10.1z')),
 };
+// What a place does for a man, on the same grid: for the marks on the field, the plates, the list of squads and Help alike.
+export const PLACES = {
+  SHIELD: 'M12 2.6L19.8 5.4V11.4C19.8 16.2 16.8 19.5 12 21.6C7.2 19.5 4.2 16.2 4.2 11.4V5.4Z', RING: 'M12 5.4A6.6 6.6 0 0 1 12 18.6A6.6 6.6 0 0 1 12 5.4Z',
+  EYE: 'M1.8 12.2C4.6 7.8 8 5.8 12 5.8S19.4 7.8 22.2 12.2C19.4 16.6 16 18.6 12 18.6S4.6 16.6 1.8 12.2Z', PUPIL: 'M12 9A3.2 3.2 0 0 1 12 15.4A3.2 3.2 0 0 1 12 9Z', SLASH: 'M5 19.8L19 4.6',
+  WIDE: 'M1 12.2C4 6.4 7.8 4.4 12 4.4S20 6.4 23 12.2C20 18 16.2 20 12 20S4 18 1 12.2Z', IRIS: 'M12 8A4.2 4.2 0 0 1 12 16.4A4.2 4.2 0 0 1 12 8Z',
+  LOW: 'M1.8 12.2C6 10.6 18 10.6 22.2 12.2C19.4 16.6 16 18.6 12 18.6S4.6 16.6 1.8 12.2Z', DROP: 'M8.5 11.1C10.6 10.9 13.4 10.9 15.5 11.1A3.6 3.9 0 0 1 8.5 11.1Z',
+  LEFT: 'M12 2.6V21.6C7.2 19.5 4.2 16.2 4.2 11.4V5.4Z', CRACK: 'M13.6 3.2L9.6 9.4L14.2 12.6L10.4 20.6',
+};
+// The two signs at the mouse, bad, so so and good, in layers: a shape, its colour and the width of its line in px, none when filled. The shape says the same as the colour, for who
+// hardly tells red from green, and none is the red of the enemy, the yellow of the chosen or the green of an ambush.
+const { SHIELD, EYE, PUPIL, SLASH, WIDE, IRIS, LOW, DROP, LEFT, CRACK } = PLACES, DARK = '#10130c', BAD = '#fa6354', SOSO = '#f2a71f', GOOD = '#aae282', shell = (t, ...more) => [[SHIELD, DARK, 4.2], [SHIELD, DARK], [SHIELD, t, 1.7], ...more];
+export const PAIR = {
+  eye: [[[WIDE, DARK, 3], [WIDE, BAD], [IRIS, DARK]], [[EYE, DARK, 3.6], [EYE, DARK], [LOW, SOSO], [DROP, DARK], [EYE, SOSO, 1.4]], [[SLASH, DARK, 4.4], [EYE, DARK, 3], [EYE, GOOD], [PUPIL, DARK], [SLASH, DARK, 3.8], [SLASH, GOOD, 1.7]]],
+  shield: [shell(BAD, [SHIELD, BAD], [CRACK, DARK, 2.4]), shell(SOSO, [LEFT, SOSO]), shell(GOOD, [SHIELD, GOOD])],
+};
+const crossed = p(EYE) + solid(PUPIL) + p(SLASH);
+export const PLACE_SIGNS = { stops: svg(solid(SHIELD)), hides: svg(crossed), both: svg(solid(SHIELD) + `<g class="cut" transform="translate(3.8 3) scale(.68)">${crossed}</g>`), none: svg(p(PLACES.RING)) };
+for (const k in PAIR) PAIR[k].forEach((l, i) => { PLACE_SIGNS[k + i] = svg(l.map(([d, c, w]) => `<path d="${d}" style="fill:${w ? 'none' : c};stroke:${w ? c : 'none'};stroke-width:${w * 1.2 || 0}"/>`).join('')); });

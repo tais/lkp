@@ -7,6 +7,10 @@ import { createWorld, START_HOUR } from './world/world.js';
 import { crewSize, makeSoldier } from './world/roster.js';
 import { Battle } from './tactical/battle.js';
 import { sampleReplay, debrief } from './tactical/replay.js';
+import { foresee, recall } from './tactical/foresight.js';
+import { nearestOpen } from './tactical/path.js';
+import { T } from './data/tiles.js';
+import { wellHidden } from './tactical/intel.js';
 import { Camera, battleTransform, layerAlphas, REGION_W, REGION_H } from './render/camera.js';
 import { WorldView } from './render/worldView.js';
 import { RegionView } from './render/regionView.js';
@@ -50,7 +54,8 @@ const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2
 const SLIDE_STEP = 20;       // pixels, when looking for the best place for the map between the panels
 const AIM_FROM = 16;         // pixels of dragging before Defend and Ambush take a direction from it
 const SMALL_BOX = 12;        // a box this small was a click
-const AIMED = new Set(['defend', 'ambush']);
+const AIMED = new Set(['defend', 'ambush']), WALKS = new Set(['move', 'fast', 'sneak', 'defend', 'ambush', 'deploy']); // orders that take a direction, and those that send men to a place
+const UNSEEN = 2;            // seconds before a hidden squad has its sign, or it would flicker
 const SLIDE_AFTER = 1, SLIDE = 0.45, SLIDE_LATE = 0.15; // seconds the mouse must rest before the map makes room for a card, how long that takes, and how much later a click may still mean the old picture
 const TWICE = 0.45;          // seconds between two presses of a number that mean: go there
 const COVERS = { gun: 'guns', rocket: 'rockets', gunship: 'gunships' }; // tubes of a battle and what we call them
@@ -98,7 +103,7 @@ export class Game {
     this.forces = null; this.asked = 0; // the Forces screen: null, or what it was opened for, see openForces()
     this.box = null;          // the box around several task forces, on the screen
     this.view = {
-      selected: new Set(), hoverSquad: null, hoverContact: null, goal: null, armed: null, armedSupport: null, armedAll: false, teams: null, drag: null, mouse: { sx: 0, sy: 0 },
+      selected: new Set(), hoverSquad: null, hoverContact: null, goal: null, armed: null, armedSupport: null, armedAll: false, teams: null, drag: null, mouse: { sx: 0, sy: 0 }, posts: null, hid: new Set(),
       selectedGroup: null, selectedGroups: new Set(), selectedTerritory: null, groups: [], shopping: false, hoverPlan: null, planning: false, goCode: false, time: 0, dpr: 1, cue: null, aim: null, planLeft: {},
     };
     this.view.battles = [];
@@ -108,8 +113,8 @@ export class Game {
     this.last = 0; this.bare = false; this.warming = warmGround(); this.saveIn = SAVE_EVERY; this.busyAt = this.begunAt = this.movedAt = -1; this.slide = null;
     this.resize();
     addEventListener('resize', () => this.resize());
-    const unlock = () => this.audio.unlock();
-    addEventListener('pointerdown', unlock, { once: true }); addEventListener('keydown', unlock, { once: true });
+    const unlock = () => this.audio.unlock(); // at every click and key: it costs nothing while the sound runs, and brings it back when a call or another program has stopped it
+    addEventListener('pointerdown', unlock); addEventListener('keydown', unlock);
     // The last moment before the page goes away.
     addEventListener('pagehide', () => this.save()); document.addEventListener('visibilitychange', () => this.save()); // and on the way back, to hear at once that another tab went on with it
     this.adopt(createWorld(this.randomSeed(), { size: 'small' })); this.showTitle(); // only there until the first campaign, so the quickest will do
@@ -262,7 +267,7 @@ export class Game {
   // Selection, armed orders and the go-code belong to one battle and never travel to the next.
   dropPlans() {
     const v = this.view; v.selected.clear(); v.hoverSquad = v.hoverContact = v.hoverPlan = null; v.drag = null;
-    this.setArmed(null); this.setSupport(null); this.goArmed = v.goCode = false; v.cue = null;
+    this.setArmed(null); this.setSupport(null); this.goArmed = v.goCode = false; v.cue = v.posts = null;
   }
   toField(sx, sy) { const x = battleTransform(this.camera, this.fight.territory, sizeOf(this.fight)); return { x: (sx - x.ox) / x.scale, y: (sy - x.oy) / x.scale }; }
 
@@ -423,7 +428,7 @@ export class Game {
     v.planLeft = {}; for (const f of this.fights.values()) if (this.counting(f)) v.planLeft[f.territory.id] = Math.max(0, AUTO_BEGIN - f.idle);
     if (this.replay) this.stepReplay(real); else if (this.started && !this.restoring) this.whatIsNext();
     v.expected = this.fight && !this.replay ? this.expected(this.fight) : [];
-    this.readCue();
+    this.readCue(); this.readHid();
     if ((this.saveIn -= real) < 0) { this.saveIn = SAVE_EVERY; this.save(); }
     this.paintAhead();
     this.audio.update(real, { battle: this.fight && !this.replay ? this.fight.battle : null, camera: this.camera, territory: this.here, world: this.world, mode: this.mode, paused: this.paused, replay: !!this.replay });
@@ -723,22 +728,26 @@ export class Game {
   give(order, sx, sy, mods = {}, contactId = null, facing = null, spot = null) { // spot: where the men are when the mouse is on their plate
     const f = this.fight, squads = this.selectedSquads(); if (!f || !squads.length) return;
     this.takeCommand(f, squads);
-    const p = spot ? { x: spot.x, y: spot.y } : this.toField(sx, sy), { w: W, h: H } = sizeOf(f); p.x = clamp(p.x, 1, W - 1); p.y = clamp(p.y, 1, H - 1);
-    const { map } = f.battle, at = map.buildingAt(p.x, p.y), house = at >= 0 ? { room: roomFor(map, at), inside: (x, y) => map.buildingAt(x, y) === at } : null; let refused = null;
+    const at = this.toField(sx, sy), p = { ...(spot || (WALKS.has(order) && facing === null ? f.view.posts.about(at, order) : at)) }, { w: W, h: H } = sizeOf(f); p.x = clamp(p.x, 1, W - 1); p.y = clamp(p.y, 1, H - 1);
     // Fire and smoke go where you point. Whoever walks there gets a place of his own in the line.
-    // An order for later starts where the one before it ends.
-    const from = s => { const o = mods.shift ? s.queue[s.queue.length - 1] || (s.order && s.order.type !== 'hold' && !s.order.done ? s.order : null) : null; return o && Number.isFinite(o.x) && Number.isFinite(o.y) ? { id: s.id, type: s.type, kind: s.kind, facing: s.facing, x: o.x, y: o.y } : s; };
-    const places = order === 'fire' || order === 'smoke' ? squads.map(squad => ({ squad, ...p })) : spread(squads.map(from), p, { w: W, h: H, facing, house }).map(q => ({ ...q, squad: f.battle.squad(q.squad.id) }));
+    const places = WALKS.has(order) ? this.share(p, !!mods.shift, facing) : squads.map(squad => ({ squad, ...p })), posts = WALKS.has(order) ? foresee(f.battle, places, order, { facing, ground: f.view.asDrawn }) : [], went = new Set(); let refused = null;
     for (const { squad: s, x, y } of places) {
       const cmd = { type: 'order', squadIds: [s.id], order, x, y, queue: !!mods.shift };
       if (contactId) cmd.contactId = contactId;
       if (facing !== null) cmd.facing = facing;
       // Later legs of a queue follow by themselves: one go-code starts the whole plan.
       if (this.goArmed && !(mods.shift && (s.waiting || s.queue.some(o => o.goCode)))) cmd.goCode = 'A';
-      const r = f.battle.command('blue', cmd); if (!r.ok) refused = r.reason;
+      const r = f.battle.command('blue', cmd); if (r.ok) went.add(s); else refused = r.reason;
     }
-    if (refused) this.refuse(refused); else this.audio.ui('order');
+    if (went.size) f.view.posts.taken(posts.filter(a => went.has(a.squad))); if (refused) this.refuse(refused); else this.audio.ui('order');
     if (mods.shift) this.armedQueued = !!this.view.armed; else this.setArmed(null);
+  }
+  // The chosen squads divide a place: [{ squad, x, y, from }]. An order for later starts where the one before it ends. Whose share is a wall nobody pointed at
+  // goes beside it: engineers would blow a hole in it.
+  share(p, later, facing = null) {
+    const f = this.fight, map = f.view.asDrawn || f.battle.map, at = map.buildingAt(p.x, p.y), wall = q => map.tile(q.x, q.y) === T.WALL, house = at >= 0 ? { room: roomFor(map, at), inside: (x, y) => map.buildingAt(x, y) === at } : null;
+    const from = s => { const o = later ? s.queue[s.queue.length - 1] || (s.order && s.order.type !== 'hold' && !s.order.done ? s.order : null) : null; return o && Number.isFinite(o.x) && Number.isFinite(o.y) ? { id: s.id, type: s.type, kind: s.kind, facing: s.facing, x: o.x, y: o.y, later } : s; };
+    return spread(this.selectedSquads().map(from), p, { ...sizeOf(f), facing, house }).map(({ squad: q, ...o }) => { const { x, y } = (q.kind !== 'vehicle' && wall(o) && !wall(p) && nearestOpen(map, o.x, o.y, 'inf', 14)) || o; return { squad: f.battle.squad(q.id), x, y, from: q.later ? q : undefined }; });
   }
   beginBattle() {
     const f = this.fight; if (!f) return;
@@ -764,12 +773,25 @@ export class Game {
   }
   // What a right click would do now. Worked out every frame, because men and marks also move under a mouse that rests.
   readCue() {
-    const v = this.view, f = this.fight, { sx, sy } = v.mouse, was = v.cue && v.cue.kind; v.cue = null;
-    if (f && !this.replay && !this.menuOpen && f.battle.phase === 'live' && this.input.mouse.over && !v.armed && !this.armedSupport && !v.drag && this.selectedSquads().length) {
-      const p = f.view.pick(sx, sy), hit = p && p.kind === 'contact', at = (hit && p.at) || this.toField(sx, sy);
-      if (f.battle.map.inside(at.x, at.y) && !(p && p.kind === 'edge')) v.cue = { kind: hit ? 'fire' : 'move', contactId: hit ? p.id : null, x: at.x, y: at.y };
+    const v = this.view, f = this.fight, { sx, sy } = v.mouse, was = v.cue && v.cue.kind; v.cue = v.posts = null;
+    if (f && !this.replay && !this.menuOpen && f.battle.phase !== 'over' && (this.input.mouse.over || v.aim) && !this.armedSupport && !v.drag && this.selectedSquads().length) {
+      const p = v.aim ? null : f.view.pick(sx, sy), hit = p && p.kind === 'contact', at = (hit && p.at) || this.toField(sx, sy);
+      if (f.battle.map.inside(at.x, at.y) && !(p && p.kind === 'edge') && f.battle.phase === 'live' && !v.armed) v.cue = { kind: hit ? 'fire' : 'move', contactId: hit ? p.id : null, x: at.x, y: at.y };
+      v.posts = this.readPosts(f, at, p);
     }
     if ((v.cue && v.cue.kind) !== was) this.cursor();
+  }
+  // Whom a click would send where, for the marks at the mouse: { type, who, offer (only what the right button would do), facing, jobs, x, y }. null over an enemy or a
+  // plate, over the chosen squad itself, and when the order sends nobody anywhere.
+  readPosts(f, at, p) {
+    const v = this.view, { aim, armed } = v, { shift } = this.input, { map, phase } = f.battle, placing = !armed && phase === 'deploy' && !shift, type = aim ? aim.order : armed || (placing ? 'deploy' : 'move'), { x, y } = aim || f.view.posts.about(at, type), facing = aim ? aim.facing : null;
+    if (!WALKS.has(type) || !map.inside(x, y) || (p && (/contact|edge/.test(p.kind) || f.view.onPlate(v.mouse.sx, v.mouse.sy) || (!armed && (p.kind === 'plan' || v.selected.has(p.id))))) || (armed && this.armedQueued && !shift)) return null;
+    return { type, who: [...v.selected].join(), offer: !armed, facing, x, y, jobs: placing ? this.rows(f, { x, y }).spots : this.share({ x: clamp(x, 1, map.w - 1), y: clamp(y, 1, map.h - 1) }, shift, facing) };
+  }
+  // Our squads that have been out of sight for a moment, as far as they know themselves: the sign on their plate and on their tile.
+  readHid() {
+    const v = this.view, f = this.fight, b = f && !this.replay && f.battle; v.hid = new Set(); if (!b || b.phase === 'over') return; recall(b, 'blue', f.view.asDrawn);
+    f.hid = new Map(b.squadsOf('blue').filter(q => wellHidden(b, q)).map(q => [q.id, f.hid?.get(q.id) ?? v.time])); for (const [id, t] of f.hid) if (v.time - t >= UNSEEN) v.hid.add(id);
   }
 
   // ---------- the Forces screen ----------
@@ -1017,8 +1039,14 @@ export class Game {
   }
   // A plain right click puts squads down while you place them. Several stand in a row, and nobody ends up on top of a neighbour.
   placeAt(f, at) {
-    const S = f.battle.sides.blue, list = this.selectedSquads(), rows = new Map(); let refused = null;
-    if (!list.length) { this.refuse('Select a squad first, then right click where it should stand.'); return; }
+    const list = this.selectedSquads(); let refused = null; if (!list.length) { this.refuse('Select a squad first, then right click where it should stand.'); return; } at = f.view.posts.about(at, 'deploy');
+    const { spots, left } = this.rows(f, at), posts = foresee(f.battle, spots, 'deploy'), went = new Set();
+    for (const { squad, x, y } of spots) { const r = f.battle.command('blue', { type: 'deploy', squadId: squad.id, x, y }); if (r.ok) went.add(squad); else refused = r.reason; }
+    if (went.size) f.view.posts.taken(posts.filter(a => went.has(a.squad))); if (refused) this.refuse(refused); else { this.audio.ui('order'); if (left.length) this.ui.toast(`${left.length > 3 ? plural(left.length, 'squad') : listText(left.map(s => s.name))} ${left.length > 1 ? 'come' : 'comes'} in from the ${left[0].edge} and ${left.length > 1 ? 'start' : 'starts'} there.`, 'info'); }
+  }
+  // { spots: [{ squad, x, y }], left: those who start on other ground }.
+  rows(f, at) {
+    const S = f.battle.sides.blue, list = this.selectedSquads(), rows = new Map(), spots = [];
     // Task forces that came by different roads each have ground of their own. The click is for those who may start there.
     for (const s of list) { const z = f.battle.zoneOf ? f.battle.zoneOf(s) : S.zone; if (!rows.has(z)) rows.set(z, []); rows.get(z).push(s); }
     const open = z => !!z && (within(z, at) || (z.spots || []).some(k => dist(k.x, k.y, at.x, at.y) <= k.r)), fit = [...rows].filter(([z]) => open(z));
@@ -1032,11 +1060,10 @@ export class Game {
       men.forEach((s, i) => {
         const off = i * step - half, spot = { x: mid.x + (wide ? off : 0), y: mid.y + (wide ? 0 : off) }, far = ring ? dist(ring.x, ring.y, spot.x, spot.y) : 0;
         if (ring && far > ring.r - 1) { const k = (ring.r - 1) / far; spot.x = ring.x + (spot.x - ring.x) * k; spot.y = ring.y + (spot.y - ring.y) * k; }
-        const r = f.battle.command('blue', { type: 'deploy', squadId: s.id, ...spot }); if (!r.ok) refused = r.reason;
+        spots.push({ squad: s, ...spot });
       });
     }
-    const left = fit.length ? [...rows].filter(([z]) => !open(z)).flatMap(([, men]) => men) : [];
-    if (refused) this.refuse(refused); else { this.audio.ui('order'); if (left.length) this.ui.toast(`${left.length > 3 ? plural(left.length, 'squad') : listText(left.map(s => s.name))} ${left.length > 1 ? 'come' : 'comes'} in from the ${left[0].edge} and ${left.length > 1 ? 'start' : 'starts'} there.`, 'info'); }
+    return { spots, left: fit.length ? [...rows].filter(([z]) => !open(z)).flatMap(([, men]) => men) : [] };
   }
   // Opening fire that has been planned, taken off the plan again. The battery keeps its shells.
   takeBack(index) {

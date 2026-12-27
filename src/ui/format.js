@@ -93,7 +93,7 @@ export function orderText(sq) {
   return s;
 }
 // Trouble the simulation reports under an otherwise normal status.
-const WORRY = ['Under fire', 'No clear shot', 'Cannot move', 'Out of ammunition', 'Falling back'];
+const WORRY = ['Under fire', 'No clear shot', 'Cannot move', 'Cannot get out', 'Out of ammunition', 'Falling back'];
 const orderIcon = sq => { const t = sq.order && sq.order.type; return ORDERS[t] || t === 'retreat' ? t : 'hold'; };
 // What a squad is doing in one line: the reason when something is wrong, otherwise the order.
 export function squadLine(sq) {

@@ -64,13 +64,13 @@ test('pinned men lose sight of what is far off, but not of who lies in front of 
   };
   assert.ok(held(24) > 0.7, 'near'); assert.ok(held(48, true) > 0.7, 'fires'); assert.equal(held(70), 0, 'far off and silent');
 });
-test('a stray shell does not make a hidden team shoot at somebody far off, and nobody says spotted when nobody sees them', () => {
-  const lying = (d, seen) => {
+test('a stray shell does not make a hidden team shoot, being shot at only at somebody near, and nobody says spotted when nobody sees them', () => {
+  const lying = (d, { seen, pressed = true } = {}) => {
     const { b, us, them } = meet(d, { build: m => { for (let y = 80; y < 112; y++) m.set(83, y, T.HEDGE); } }), said = []; us.order = { ...us.order, type: 'ambush', done: false, issuedAt: 0 }; let shots = 0;
     for (const s of men(b, us)) s.lookAt = 0;
-    run(b, 12, () => { pose(b, them, 'stand')(); us.discoveredAt = b.time; if (!seen) b.visible.red.clear(); for (const e of b.drainEvents()) { if (e.t === 'shot' && e.side === 'blue') shots++; if (e.t === 'radio' && e.squadId === us.id) said.push(e.text); } }); return { shots, said: said.join(' | ') };
+    run(b, 12, () => { pose(b, them, 'stand')(); us.discoveredAt = b.time; if (pressed) us.pressedAt = b.time; if (!seen) b.visible.red.clear(); for (const e of b.drainEvents()) { if (e.t === 'shot' && e.side === 'blue') shots++; if (e.t === 'radio' && e.squadId === us.id) said.push(e.text); } }); return { shots, said: said.join(' | ') };
   };
-  assert.equal(lying(95).shots, 0, 'at 95 m they stay down'); const near = lying(55); assert.ok(near.shots > 0, 'at 55 m they answer'); assert.doesNotMatch(near.said, /spotted|found us/); assert.match(near.said, /opening fire|shooting back/);
+  assert.equal(lying(95).shots, 0, 'at 95 m they stay down'); assert.equal(lying(55, { pressed: false }).shots, 0, 'a stray one, and they stay down at 55 m as well'); const near = lying(55); assert.ok(near.shots > 0, 'at 55 m they answer'); assert.doesNotMatch(near.said, /spotted|found us/); assert.match(near.said, /opening fire|shooting back/);
 });
 test('one look: a shot, a step and a short distance all help', () => {
   const { b, us, them } = meet(70), o = men(b, us)[0], t = men(b, them)[0]; t.stance = 'prone'; t.moving = false; const base = spotChance(b, o, t);
@@ -103,5 +103,5 @@ test('the first rounds at a man just found go wide, then they have the range', (
   assert.ok(fresh < known * 0.75, `${fresh} at first against ${known}`); assert.ok(near > nearKnown * 0.8, `close by it makes no difference: ${near} against ${nearKnown}`);
 });
 test('a save of round five opens, and its battles start again', () => {
-  const o = JSON.parse(JSON.stringify(pack({ world: createWorld(3, { size: 'small' }) }))); assert.equal(o.rules, 10); assert.equal(openSave(JSON.stringify(o)).sameRules, true); o.rules = 5; assert.equal(openSave(JSON.stringify(o)).sameRules, false);
+  const o = JSON.parse(JSON.stringify(pack({ world: createWorld(3, { size: 'small' }) }))); assert.equal(o.rules, 11); assert.equal(openSave(JSON.stringify(o)).sameRules, true); o.rules = 5; assert.equal(openSave(JSON.stringify(o)).sameRules, false);
 });

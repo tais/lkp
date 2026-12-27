@@ -3,6 +3,7 @@
 import { ORDERS, SUPPORT } from '../data/units.js';
 import { h, setText, setClass, setAttr, show, onPress } from './dom.js';
 import { KEYS, SUPPORT_KEYS } from './keys.js';
+import { PLACE_SIGNS } from './signs.js';
 import { levelName, missionText, plural } from './format.js';
 
 const HOW_TO = [
@@ -10,6 +11,9 @@ const HOW_TO = [
     ['Win', 'Attack: hold every flag for 25 seconds, before the time is up. Defend: keep one. A flag goes to whoever has twice the men there. Lose too many, and your side gives up.'],
     ['Command', 'Click or drag to select squads. Right click to move, or to fire on an enemy.'],
     ['Colours', 'Every order button shows its own.'],
+    ['Where they go', [['stops', 'stops bullets'], ['hides', 'only hides'], ['both', 'both'], ['none', 'neither'], ['hides', 'on a squad: hidden']]],
+    ['At the mouse', [['eye2', 'not noticed from afar, until they fire'], ['eye1', 'so so'], ['eye0', 'noticed soon'], ['', 'Metres: from how far']]],
+    ['', [['shield2', 'covered towards the enemy'], ['shield1', 'partly'], ['shield0', 'hardly']]],
     ['Pause', 'Press Space. You can still give orders.'],
     ['Pale figures', 'Enemies as last seen. That can be old, or wrong.'],
   ]],
@@ -24,7 +28,7 @@ const HOW_TO = [
 // Lines about the air war, for a campaign that has one, and lines about the war, which a single mission does not have. See .no-air and .no-war in style.css.
 const AIR_ONLY = new Set(['In the air', 'Your drone, on the map']), WAR_ONLY = new Set(['Reinforcements', 'Send it to that town', 'Choose several task forces', 'Choose all of them in a box', 'Next battle', 'World map', 'Raise and refill troops']);
 const line = what => (AIR_ONLY.has(what) ? { class: 'air-only', text: what } : WAR_ONLY.has(what) ? { class: 'war-only', text: what } : { text: what });
-export const howTo = () => h('div.guide', null, ...HOW_TO.map(([title, lines, cls]) => h('section', { class: cls || null }, h('h3', { text: title }), h('dl', null, ...lines.flatMap(([a, b]) => [h('dt', line(a)), h('dd', { ...line(a), text: b })])))));
+export const howTo = () => h('div.guide', null, ...HOW_TO.map(([title, lines, cls]) => h('section', { class: cls || null }, h('h3', { text: title }), h('dl', null, ...lines.flatMap(([a, b]) => [h('dt', line(a)), Array.isArray(b) ? h('dd', null, ...b.map(([sign, text]) => h('span.place-sign', null, sign && h('i', { html: PLACE_SIGNS[sign] }), text))) : h('dd', { ...line(a), text: b })])))));
 
 const KEY_LIST = [
   ['Orders', [...Object.values(ORDERS).map(o => [o.key, o.name]), [KEYS.stop, 'Stop'], ['Shift click', 'Queue it after the current order'], [KEYS.hold, 'New orders wait for your go'], [KEYS.go, 'Go'], [KEYS.floor, 'Stay downstairs, or use every floor']]],

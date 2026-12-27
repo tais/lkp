@@ -40,7 +40,7 @@ test('and it is true: every flag for 25 seconds wins the attack, one flag at the
 });
 test('the help has two short groups, the battle first, and a mission shows only that one', () => {
   const groups = ui.menu.pages.how.querySelectorAll('section'); assert.deepEqual(groups.map(g => g.childNodes[0].textContent), ['In a battle', 'In a campaign']); for (const g of groups) assert.equal(g.querySelector('dt').textContent, 'Win'); assert.ok(groups[1].classList.contains('war-only') && !groups[0].classList.contains('war-only')); assert.match(css, /\.no-war \.war-only \{ display: none; \}/);
-  assert.doesNotMatch(groups[0].textContent, /campaign|town|capital|drone/i); assert.ok(ui.menu.pages.how.textContent.split(/\s+/).length < 130); assert.doesNotMatch(ui.menu.pages.how.textContent, /[\u2013\u2014;]/);
+  assert.doesNotMatch(groups[0].textContent, /campaign|town|capital|drone/i); assert.ok(ui.menu.pages.how.textContent.split(/\s+/).length < 160, 'short, also with the signs of round nineteen'); assert.doesNotMatch(ui.menu.pages.how.textContent, /[\u2013\u2014;]/);
   mission(); act.menu(true); frames(2); assert.ok(ui.menu.el.classList.contains('no-war') && ui.menu.el.classList.contains('no-air')); act.menu(false); act.toTitle();
 });
 test('the help on the title speaks of drones only when there is an air war', () => {

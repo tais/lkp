@@ -34,12 +34,12 @@ const know = (w, t, guns = [], { ago = 0, since = ago ? null : w.time - 3, shut 
 const line = s => s.q('.missile').querySelector('.fine').textContent, aim = (s, k) => s.q('.missile').querySelectorAll('.aim')[k === 'guns' ? 0 : 1];
 
 test('with the switch off the panels are word for word what they were', () => {
-  // The numbers come from the same lines on the version before this one. Only the menu has a new one: its help was written again, shorter and in two groups, and has a line about the colours of orders.
+  // The numbers come from the same lines on the version before this one. Only the menu has a new one: its help was written again, shorter and in two groups, and has a line about the colours of orders and two about the signs of places.
   const s = setup({ air: false, size: 'normal' }), { w } = s, sum = list => hashSeed(list.join('\n')); w.sides.blue.points = 900;
   assert.equal(sum(w.territories.map(t => words(s.look(t)))), 860200390);
   assert.equal(sum(own(w).map(g => words(s.pick(g)))), 154811271);
   s.view.selectedGroup = null; s.view.selectedGroups.clear(); s.view.selectedTerritory = null; s.frame(); assert.equal(sum([words(s.q('.overview')), words(s.q('.group-list'))]), 2659994781);
-  s.ui.actions.forces(true, { fresh: true }); s.frame(); assert.equal(sum([words(s.q('.forces'))]), 1936948961); s.ui.actions.forces(false); s.state.menuOpen = true; s.frame(); assert.equal(sum([words(s.q('.menu'))]), 973847736);
+  s.ui.actions.forces(true, { fresh: true }); s.frame(); assert.equal(sum([words(s.q('.forces'))]), 1936948961); s.ui.actions.forces(false); s.state.menuOpen = true; s.frame(); assert.equal(sum([words(s.q('.menu'))]), 2838087281);
   assert.ok(/no-air/.test(s.q('.menu').className)); assert.match(css, /\.no-air \.air-only \{ display: none; \}/); assert.ok(!shown(s.q('.coach')));
 });
 test('the title: off the first time, then remembered, and the save says what it is', () => {

@@ -164,6 +164,7 @@ export class Input {
   }
   keyup(e) {
     const code = keyCode(e);
+    if (/^(Meta|OS)/.test(e.code)) { this.arrows.clear(); this.space = null; } // a Mac does not tell when a key comes up while Cmd is down, and the map would run on for ever
     this.arrows.delete(code); this.fastPan = e.shiftKey;
     if (code === 'Space' && this.space) { const used = this.space.used; this.space = null; if (!used) { e.preventDefault(); this.call('onKey', 'Space', mods(e), e); } }
   }

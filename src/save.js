@@ -12,7 +12,7 @@ export const OLDER_KEY = 'last-known-position.older.v1';       // and the longes
 export const BROKEN_KEY = 'last-known-position.unreadable.v1'; // one that would not open, set aside instead of thrown away
 export const MISSION_KEY = 'last-known-position.mission.v1';   // a single mission that was left halfway. It never touches the campaign
 const SETTINGS_KEY = 'lkp.settings';
-const RULES = 10;         // raise this when battles play out differently, so old ones are not run for nothing
+const RULES = 11;         // raise this when battles play out differently, so old ones are not run for nothing
 const SLICE = 40;         // battle ticks in one go, about ten milliseconds
 const WORTH_KEEPING = 3;  // world hours, a minute of play. Under that a campaign is only kept as the last one
 

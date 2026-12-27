@@ -11,6 +11,7 @@ import { SUPPORT } from '../data/units.js';
 import { T } from '../data/tiles.js';
 import { openingTiles } from '../render/terrain.js';
 import { clearness } from '../render/lastseen.js';
+import { ring } from '../render/pencil.js';
 import { h, setClass, setAttr, setStyle, show, onPress, remember, recall } from './dom.js';
 import { tip } from './tooltip.js';
 import { KEYS } from './keys.js';
@@ -192,7 +193,7 @@ export class Radar {
     g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.drawImage(this.ground, 0, 0); g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     if (b.phase === 'deploy') this.zones(g, b.sides.blue, k);
     for (const o of b.objectives || []) { g.beginPath(); g.arc(o.x * k, o.y * k, Math.max(6 * u, o.r * k), 0, Math.PI * 2); g.fillStyle = g.strokeStyle = OWNER[o.owner] || NOBODY; g.globalAlpha = 0.18; g.fill(); g.globalAlpha = 1; g.lineWidth = 1.5; g.stroke(); }
-    for (const s of this.shells(b)) { const x = s.x * k, y = s.y * k, r = Math.max(9.5 * u, s.r * k); g.strokeStyle = s.ours ? FIRE : SEEN; g.lineWidth = 1.5; g.setLineDash([3, 2.5]); g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.stroke(); g.setLineDash([]); g.beginPath(); g.moveTo(x - 2.5, y); g.lineTo(x + 2.5, y); g.moveTo(x, y - 2.5); g.lineTo(x, y + 2.5); g.stroke(); }
+    for (const s of this.shells(b)) { const x = s.x * k, y = s.y * k, r = Math.max(9.5 * u, s.r * k); g.strokeStyle = s.ours ? FIRE : SEEN; g.lineWidth = 1.5; g.setLineDash([3, 2.5]); g.beginPath(); ring(g, x, y, r); g.stroke(); g.setLineDash([]); g.beginPath(); g.moveTo(x - 2.5, y); g.lineTo(x + 2.5, y); g.moveTo(x, y - 2.5); g.lineTo(x, y + 2.5); g.stroke(); }
     const gem = (x, y, r) => { g.beginPath(); g.moveTo(x, y - r); g.lineTo(x + r, y); g.lineTo(x, y + r); g.lineTo(x - r, y); g.closePath(); };
     g.strokeStyle = g.fillStyle = TOLD; g.lineWidth = 1.2; for (const c of told) { gem(c.x * k, c.y * k, (c.heard ? 2.4 : 3.6) * u); if (!c.heard) { g.globalAlpha = 0.4 * c.a; g.fill(); } g.globalAlpha = 0.85 * c.a; g.stroke(); } g.globalAlpha = 1;
     for (const e of seen) { gem(e.x * k, e.y * k, (e.car ? 5.4 : 4.2) * u); g.lineWidth = 2; g.strokeStyle = INK; g.stroke(); g.fillStyle = SEEN; g.fill(); }

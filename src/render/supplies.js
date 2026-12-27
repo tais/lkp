@@ -2,6 +2,7 @@
 // Nothing here needs a canvas to load, because the sound asks the same question: is anybody filling up, and where?
 import { clamp, dist, smooth, TAU } from '../core/math.js';
 import { VEHICLE_SHAPE } from './sprites.js';
+import { ring } from './pencil.js';
 
 export const FILL_REACH = 20, FILL_TIME = 15;        // metres round a truck within which teams fill up, and the seconds it takes: STORES_REACH and FILL_TIME of tactical/stores.js
 const PALE = '#b9d6f2', INK = '#1c1f1a', LIGHT = '#e9e6da', STAYS = 25; // STAYS: seconds the boxes lie there after the last team
@@ -57,7 +58,7 @@ export class Supplies {
     for (const q of b.squads || []) {
       const v = q.side === 'blue' && q.active !== false && q.vehicleId && b.vehicle(q.vehicleId); if (!works(v)) continue; const on = chosen.has(q.id) || hover === q.id;
       const near = on ? 0 : [...chosen].reduce((m, id) => { const k = b.squad(id); return k ? Math.min(m, dist(k.x, k.y, v.x, v.y)) : m; }, Infinity), a = on ? 0.9 : 0.6 * (1 - smooth(45, 70, near)); if (a < 0.03) continue;
-      const m = view.motion.get(v.id) || v; ctx.save(); ctx.setLineDash([3, 7]); for (const [w, c, k] of [[3.6, INK, 0.35], [1.6, PALE, 1]]) { ctx.globalAlpha = view.base * a * k; ctx.strokeStyle = c; ctx.lineWidth = w; ctx.beginPath(); ctx.arc(view.X(m.x), view.Y(m.y), FILL_REACH * s, 0, TAU); ctx.stroke(); } ctx.restore();
+      const m = view.motion.get(v.id) || v; ctx.save(); ctx.setLineDash([3, 7]); for (const [w, c, k] of [[3.6, INK, 0.35], [1.6, PALE, 1]]) { ctx.globalAlpha = view.base * a * k; ctx.strokeStyle = c; ctx.lineWidth = w; ctx.beginPath(); ring(ctx, view.X(m.x), view.Y(m.y), FILL_REACH * s); ctx.stroke(); } ctx.restore();
     }
   }
 }

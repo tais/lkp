@@ -85,3 +85,36 @@ export function patches(seed, cols, L, W, alpha = 1) {
   }
   return (p, y0 = -9, y1 = 9) => { const { g } = p; for (const [color, q, lo, hi] of out) { if (hi < y0 || lo > y1) continue; g.beginPath(); for (let j = 0; j < 9; j++) { const [ax, ay] = q[j], [bx, by] = q[(j + 1) % 9]; if (!j) { const [zx, zy] = q[8]; g.moveTo((zx + ax) / 2, (zy + ay) / 2); } g.quadraticCurveTo(ax, ay, (ax + bx) / 2, (ay + by) / 2); } g.closePath(); g.fillStyle = color; g.fill(); } };
 }
+
+// Stands in for a context and draws nothing: it only keeps the box that the ink would fill, in px, so a picture is known to be small before it is painted.
+// What is laid over ink that is there already or takes it away makes no picture larger. lid: the box of what is clipped.
+export class Ruler {
+  constructor(w, h) { this.w = w; this.h = h; this.m = [1, 0, 0, 1, 0, 0]; this.lid = [0, 0, w, h]; this.box = [w, h, 0, 0]; this.stack = []; this.lineWidth = 1; this.globalCompositeOperation = 'source-over'; this.beginPath(); }
+  // In whole px and with a clear one all round: [x, y, w, h]
+  whole() { const [x, y, X, Y] = this.box.map((v, i) => clamp(i < 2 ? Math.floor(v) - 2 : Math.ceil(v) + 2, 0, i & 1 ? this.h : this.w)); return [x, y, Math.max(1, X - x), Math.max(1, Y - y)]; }
+  save() { this.stack.push([this.m, this.lid, this.lineWidth, this.globalCompositeOperation]); }
+  restore() { [this.m, this.lid, this.lineWidth, this.globalCompositeOperation] = this.stack.pop(); }
+  by(a, b, c, d, e, f) { const m = this.m; this.m = [m[0] * a + m[2] * b, m[1] * a + m[3] * b, m[0] * c + m[2] * d, m[1] * c + m[3] * d, m[0] * e + m[2] * f + m[4], m[1] * e + m[3] * f + m[5]]; }
+  translate(x, y) { this.by(1, 0, 0, 1, x, y); }
+  scale(x, y) { this.by(x, 0, 0, y, 0, 0); }
+  rotate(a) { const c = Math.cos(a), s = Math.sin(a); this.by(c, s, -s, c, 0, 0); }
+  beginPath() { this.path = [1e9, 1e9, -1e9, -1e9]; }
+  closePath() {}
+  // u, v: how far it reaches to the sides of that place, in px
+  moveTo(x, y, u = 0, v = 0) { const m = this.m, p = this.path, X = m[0] * x + m[2] * y + m[4], Y = m[1] * x + m[3] * y + m[5]; if (X - u < p[0]) p[0] = X - u; if (Y - v < p[1]) p[1] = Y - v; if (X + u > p[2]) p[2] = X + u; if (Y + v > p[3]) p[3] = Y + v; }
+  lineTo(x, y) { this.moveTo(x, y); }
+  quadraticCurveTo(a, b, x, y) { this.moveTo(a, b); this.moveTo(x, y); }
+  ellipse(x, y, rx, ry, a) { const m = this.m, c = Math.cos(a), s = Math.sin(a), far = (i, p = rx * (m[i] * c + m[i + 2] * s), q = ry * (m[i + 2] * c - m[i] * s)) => Math.sqrt(p * p + q * q); this.moveTo(x, y, far(0), far(1)); }
+  arc(x, y, r) { this.ellipse(x, y, r, r, 0); }
+  rect(x, y, w, h) { this.moveTo(x, y); this.moveTo(x + w, y); this.moveTo(x, y + h); this.moveTo(x + w, y + h); }
+  roundRect(x, y, w, h) { this.rect(x, y, w, h); }
+  within(k) { const p = this.path, l = this.lid; return [Math.max(p[0] - k, l[0]), Math.max(p[1] - k, l[1]), Math.min(p[2] + k, l[2]), Math.min(p[3] + k, l[3])]; }
+  clip() { this.lid = this.within(0); }
+  ink(k) { const how = this.globalCompositeOperation; if (how === 'source-atop' || how === 'destination-out') return; const [x, y, X, Y] = this.within(k), b = this.box; if (x < X && y < Y) this.box = [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], X), Math.max(b[3], Y)]; }
+  fill() { this.ink(0); }
+  stroke() { this.ink(this.lineWidth / 2 * Math.hypot(this.m[0], this.m[1])); }
+  fillRect(x, y, w, h) { this.beginPath(); this.rect(x, y, w, h); this.ink(0); }
+  drawImage(im, ...a) { this.fillRect(...a.slice(-4)); }
+  createLinearGradient() { return { addColorStop() {} }; }
+  createRadialGradient() { return { addColorStop() {} }; }
+}

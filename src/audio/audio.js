@@ -95,12 +95,12 @@ export class GameAudio {
     this.fillAt = 0; this.timed = null; this.stalled = 0; this.lastTime = -1; this.pace = 1; this.noiseAt = -99; this.gunsAt = 0;
   }
 
-  // Browsers only allow sound after the first click or key press.
+  // Browsers only allow sound after the first click or key press. Interrupted is what Safari says when something else took the loudspeaker.
   unlock() {
     if (this.failed) return;
     try {
       if (!this.ctx) this.start();
-      if (this.ctx && this.ctx.state === 'suspended' && this.ctx.resume) { const p = this.ctx.resume(); if (p && p.catch) p.catch(() => {}); }
+      if (this.ctx && (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') && this.ctx.resume) { const p = this.ctx.resume(); if (p && p.catch) p.catch(() => {}); }
     } catch { this.failed = true; this.ctx = null; }
   }
   start() {

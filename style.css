@@ -8,7 +8,7 @@
   --label: "DIN Condensed", "Avenir Next Condensed", "Arial Narrow", sans-serif;
   --body: "Avenir Next", "Segoe UI", system-ui, sans-serif;
   --narrow: "Avenir Next Condensed", "Arial Narrow", "Segoe UI", sans-serif;
-  --mono: ui-monospace, Menlo, Consolas, monospace;
+  --mono: Menlo, Consolas, monospace;
   --gap: .5rem; --left: 19.8rem; --right: 22.9rem; /* the two columns of the map */
   /* Everything is sized in rem, so the whole interface follows the window. */
   font-size: clamp(12.5px, min(.45vw + 8px, 1.1vh + 5.5px), 19px);
@@ -17,6 +17,7 @@
 html, body { height: 100%; overflow: hidden; background: var(--ink); color: var(--text); font-family: var(--body); line-height: 1.35; overscroll-behavior: none; }
 [hidden] { display: none !important; }
 #view { position: fixed; inset: 0; display: block; outline: none; touch-action: none; }
+#stuck { position: fixed; inset: 0; z-index: 99; background: var(--ink); display: grid; place-items: center; padding: 2rem; font-size: 1.2rem; text-align: center; }
 #ui { position: fixed; inset: 0; pointer-events: none; user-select: none; -webkit-user-select: none; }
 button, input { font: inherit; color: inherit; }
 button { background: none; border: 0; cursor: pointer; text-align: left; }
@@ -39,6 +40,7 @@ h3 { font-size: .95rem; color: var(--muted); margin: .7rem 0 .2rem; }
 kbd { font-family: var(--mono); font-size: .8rem; line-height: 1; padding: .2rem .35rem; border: 1px solid var(--line-strong); border-radius: 2px; color: var(--text); white-space: nowrap; }
 :focus { outline: none; }
 :focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }
+section[tabindex="-1"]:focus-visible { outline: none; } /* a whole panel that took the keyboard when it opened: Safari and Chrome would frame all of it */
 
 /* ---------- building blocks ---------- */
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 2px; pointer-events: auto; }
@@ -351,6 +353,10 @@ button.stat:hover { background: var(--raised); }
 /* The muzzle flash, for as long as somebody of them fires, and a blue mark while they wait for the go-code. */
 .tile::after { content: ""; position: absolute; right: 1px; top: 1px; width: 9px; height: 9px; background: #fff; clip-path: polygon(50% 0, 62% 36%, 100% 50%, 62% 64%, 50% 100%, 38% 64%, 0 50%, 38% 36%); opacity: 0; transition: opacity .25s; }
 .tile.is-firing::after { opacity: 1; transition: none; }
+.tile-hid { position: absolute; right: 0; bottom: 0; z-index: 1; display: none; color: var(--paper); } /* hidden: at the end of the row of men */
+.tile-hid .ico { width: 9px; height: 8px; stroke-width: 2.2; }
+.is-flat .tile-hid { bottom: -1px; }
+.tile.is-hid .tile-hid { display: block; }
 .tile.is-waiting .tile-men { background: var(--plan); }
 .rail-teams, .rail-tabs { display: flex; flex-wrap: wrap; gap: 3px; }
 .rail-tabs { display: contents; }
@@ -834,13 +840,15 @@ button.stat:hover { background: var(--raised); }
 .guide dl { display: grid; grid-template-columns: 5.2rem 1fr; gap: .4rem 1rem; }
 .guide dt { color: var(--muted); line-height: 1.5; }
 .guide h3 { margin: 0 0 .55rem; }
+.place-sign { display: inline-block; margin-right: .6em; } .place-sign:last-child { margin: 0; } .place-sign .ico { display: inline; width: 1.15em; height: 1.15em; margin-right: .25em; vertical-align: -.22em; }
+.ico .cut { stroke: var(--ink); stroke-width: 2.6; } .ico .cut .fill { fill: var(--ink); }
 .guide section + section { margin-top: 1.1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
-.title-page.help { min-height: 34.7rem; } /* the longest of its parts, so the switch under them stands still */
+.title-page.help { min-height: 35.7rem; } .title-page.help:not(.no-air) { min-height: 38.2rem; } /* the longest of its parts, so the switch under them stands still */
 .help-part { margin-top: .5rem; }
 .help .guide { font-size: .88rem; }
-.help .guide dl { gap: .28rem .8rem; }
+.help .guide dl { gap: .18rem .8rem; }
 .help .guide h3 { margin-bottom: .35rem; }
-.help .guide section + section { margin-top: .7rem; padding-top: .7rem; }
+.help .guide section + section { margin-top: .5rem; padding-top: .5rem; }
 .help .key-list { columns: 1; column-gap: 1.2rem; }
 .help .key-list dl { grid-template-columns: 7rem 1fr; gap: .5rem .6rem; font-size: .92rem; line-height: 1.2; }
 .help .key-list.is-double { columns: 2; }

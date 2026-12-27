@@ -163,6 +163,29 @@ export function spotChance(battle, observer, target) {
   return clamp(p * los * lowCoverFactor(battle.map, sig, target.x, target.y, o.x, o.y), 0, 1);
 }
 
+// ---------- how well hidden is a place ----------
+// A man who has settled at (x, y) in this stance, on this order: what the enemy's eyes would make of him, { hid, s, .. }.
+export const settledSign = (battle, x, y, stance, order) => signatureOf(battle, { x, y, stance, moving: false, firingUntil: -99 }, { order: { type: order } });
+// From how many whole metres a calm rifleman of average experience, looking his way from the side a (radians), more likely than not notices him within ten seconds.
+const LOOKS = 20, EVEN = 1 - Math.pow(0.5, 1 / LOOKS), FARTHEST = 255;
+const calm = battle => { const def = UNIT_TYPES.rifle; return senseOf(battle, { x: -1, y: -1, xp: (def.xp[0] + def.xp[1]) / 2, state: 'ok', stance: 'crouch', facing: Math.PI }, { type: 'rifle', def, order: { type: 'hold' } }); }; // standing nowhere in particular
+export function noticedFrom(battle, x, y, a, sig) {
+  const o = calm(battle), sees = d => { o.x = x + d; o.y = y; return glance(o, sig, x, y, false) * lowCoverFactor(battle.map, sig, x, y, x + Math.cos(a) * d, y + Math.sin(a) * d) > EVEN; }; // only what stands in front of our man depends on the side he comes from
+  let near = 0, far = FARTHEST; while (far - near > 1) { const d = (near + far) >> 1; if (sees(d)) near = d; else far = d; } return near;
+}
+// The same man where one of theirs really is, with what stands in between: does he notice our man at p? Which way that one looks now says little, he turns his head.
+export function wouldNotice(battle, eye, p, sig) {
+  const o = calm(battle); o.x = eye.x; o.y = eye.y; o.facing = angleTo(eye.x, eye.y, p.x, p.y);
+  const sees = glance(o, sig, p.x, p.y, false) * lowCoverFactor(battle.map, sig, p.x, p.y, eye.x, eye.y); return sees > EVEN && sees * losBetween(battle.map, eye, p) > EVEN;
+}
+// Is this team hidden, as far as its own men can tell? Whether the enemy has found them all the same they do not know, and neither does the player.
+const LATELY = 12;
+export function wellHidden(battle, sq) {
+  if (!sq || !sq.active || onWheels(sq) || battle.time - sq.discoveredAt < LATELY) return false;
+  let n = 0; for (const id of sq.soldierIds) { const s = battle.soldier(id); if (!s || s.crew || !manAlive(s)) continue; if ((s.moving && s.stance !== 'prone') || !signatureOf(battle, s, sq).hid) return false; n++; }
+  return n > 0;
+}
+
 // Chance per look for a drone hanging at (dx, dy) to see something on the ground at (x, y).
 function fromAbove(battle, dx, dy, r, x, y, sig) {
   if (dist(dx, dy, x, y) > r) return 0;

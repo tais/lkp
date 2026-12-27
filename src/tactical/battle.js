@@ -22,6 +22,7 @@ import { Recorder } from './replay.js';
 import { stepMovement, planOrder, pickSpots, clearWalk, inZone, menOf, crewed, centre, vehicleAt, threatFor, standsFree, EDGE_ANGLE } from './movement.js';
 import { stepCombat, stepProjectiles, explode, addSmoke, abandon, newWeapon, weaponValue, vehicleAmmo, helpless, friendsNear } from './combat.js';
 import { stepMorale, onField, placeName, describeCause, updateStatus, SHAKEN_BELOW } from './morale.js';
+import { grows } from './path.js';
 
 const { TICK, SIDES, other } = C;
 // Without spec.field a battle is a small one: old saves, old tests, the lab without options.
@@ -73,6 +74,7 @@ function shared(list, places) {
   if (groups.size < 2 || new Set(list.slice(0, places).map(r => r.groupId ?? '')).size === groups.size) return list;
   const out = []; while (out.length < list.length) for (const g of groups.values()) if (g.length) out.push(g.shift()); return out;
 }
+const waysIn = new WeakMap(); // battle -> the ways the enemy can come, until a tile changes: _watch() is asked all the time
 const away = (z, x, y) => Math.hypot(Math.max(z.x - x, 0, x - z.x - z.w), Math.max(z.y - y, 0, y - z.y - z.h)); // metres from a rectangle, 0 inside
 
 export class Battle {
@@ -369,11 +371,12 @@ export class Battle {
   startOrder(sq, order, by = 'ai') {
     // The lieutenant does not send anybody back out into the shells. His order waits until they stop.
     const hide = by === 'ai' && order.type !== 'retreat' && sq.task && sq.task.kind === 'shelter' ? sq.task : null;
+    if (sq.lair && !(order.by && order.by !== 'ai' && (order.type === 'fire' || order.type === 'smoke'))) sq.lair = false; // see staysHid() in movement.js. Shooting is done from where they are
     this._keepPost(sq, order); sq.order = order; order.startedAt = this.time; sq.waiting = !!order.goCode; sq.settled = false; sq.sprung = false; sq.rockets = 0; sq.shells = 0; sq.noShot = false; sq.gaveUp = false; sq.note = null; sq.task = null;
     if (sq.inContact) sq.contactSince = this.time; // under fire half of the team goes first, and that is now
     sq.almostAt = 0; sq.refuseUntil = 0; sq.delayUntil = 0; sq.needPlan = true;
     for (const id of sq.soldierIds) { const s = this.soldier(id); if (!s.dash) s.path = null; s.rejoin = false; }
-    const v = sq.vehicleId && this.vehicle(sq.vehicleId); if (v) { v.path = null; v.advance = null; v.final = null; }
+    const v = sq.vehicleId && this.vehicle(sq.vehicleId); if (v) { v.path = null; v.advance = null; v.final = null; v.give = null; }
     if (hide) { hide.spots = null; sq.task = hide; sq.needPlan = false; return; }
     if (this.phase === 'deploy' || sq.waiting) { if (by !== 'ai') this._sketch(sq, order, null); return; }
     if (order.type === 'retreat') return;
@@ -401,9 +404,9 @@ export class Battle {
     if (v && (v.state === 'immobile' || v.leaveTries++ > 1)) abandon(this, v, sq, v.lamedBy || { x: v.x + 1, y: v.y, weapon: null }); // the crew walks
     this.orderRetreat(sq, 'withdraw');
   }
-  // A way out can come to nothing: blocked, bailed out, or left behind. As long as the force is leaving, they try again.
+  // A way out can come to nothing: blocked, bailed out, or left behind. As long as the force is leaving, they try again. On foot in front of a wall not at once: that only looks as if they were on their way.
   _stepWithdraw() {
-    for (const side of SIDES) if (this.sides[side].withdrawing) for (const sq of this.squadsOf(side)) if (sq.active && sq.order.type !== 'retreat') this._sendHome(sq);
+    for (const side of SIDES) if (this.sides[side].withdrawing) for (const sq of this.squadsOf(side)) if (sq.active && sq.order.type !== 'retreat' && (this.time - sq.shutAt > 10 || (sq.vehicleId && !sq.dismounted))) this._sendHome(sq);
   }
   // Do they have the nerve? Sets a delay or a refusal, and returns true when they go right away or soon.
   nerve(sq, o) {
@@ -468,7 +471,7 @@ export class Battle {
   holdHere(sq) {
     sq.queue.length = 0; sq.post = null; sq.task = null; sq.refuseUntil = 0; sq.delayUntil = 0;
     for (const id of sq.soldierIds) { const s = this.soldier(id); s.path = null; s.dash = false; s.rejoin = false; s.goal = { x: s.x, y: s.y }; }
-    const v = sq.vehicleId && this.vehicle(sq.vehicleId); if (v) { v.path = null; v.advance = null; v.evade = null; v.unstick = null; v.final = null; }
+    const v = sq.vehicleId && this.vehicle(sq.vehicleId); if (v) { v.path = null; v.advance = null; v.evade = null; v.unstick = null; v.final = null; v.give = null; }
     sq.order.facing = null; this.finishOrder(sq);
   }
   orderRetreat(sq, why) {
@@ -997,8 +1000,10 @@ export class Battle {
   _watch(side, x, y, facing) {
     const m = this.map, e = this.sides[other(side)].edge, to = this.enemyEdge(side), off = a => Math.abs(angleDiff(facing, a)); if (off(angleTo(x, y, to.x, to.y)) < WATCH) return facing;
     const roads = m.exits.filter(k => k.edge === e && !k.minor), from = roads.length ? roads.map(k => (e === 'west' || e === 'east' ? { x: to.x, y: k.pos } : { x: k.pos, y: to.y })) : [to]; let best = null, near = Infinity;
-    for (const s of from) for (const o of this.objectives) {
-      const way = [s]; for (const w of findPath(m, s.x, s.y, o.x, o.y, { mode: 'inf' }) || []) { const p = way[way.length - 1], n = Math.ceil(dist(p.x, p.y, w.x, w.y) / 4); for (let i = 1; i <= n; i++) way.push({ x: p.x + (w.x - p.x) * i / n, y: p.y + (w.y - p.y) * i / n }); }
+    let known = waysIn.get(this); if (!known || known.version !== m.version || known.side !== side) waysIn.set(this, known = { version: m.version, side, ways: from.flatMap(s => this.objectives.map(o => {
+      const way = [s]; for (const w of findPath(m, s.x, s.y, o.x, o.y, { mode: 'inf' }) || []) { const p = way[way.length - 1], n = Math.ceil(dist(p.x, p.y, w.x, w.y) / 4); for (let i = 1; i <= n; i++) way.push({ x: p.x + (w.x - p.x) * i / n, y: p.y + (w.y - p.y) * i / n }); } return way;
+    })) });
+    for (const way of known.ways) {
       let k = 0, d = Infinity; way.forEach((p, i) => { const l = dist(p.x, p.y, x, y); if (l < d) { d = l; k = i; } });
       while (k > 0 && dist(way[k].x, way[k].y, x, y) < 45) k--; // where he appears, not where he passes
       if (d < near) { near = d; best = angleTo(x, y, way[k].x, way[k].y); }
@@ -1023,10 +1028,10 @@ export class Battle {
       status: { key: 'ready', text: 'Ready' }, morale: def.morale, suppression: 0, ammo: supply < 1 ? 0.4 + 0.6 * supply : 1, ...(def.stores ? { stores: { left: Math.round(def.stores * clamp(roster.stores ?? 1, 0, 1)), max: def.stores } } : {}), fatigue: 0, active: true, kills: 0,
       // nerves
       broken: false, breaks: 0, brokenAt: 0, steadyUntil: 0, pinned: false, lost: 0, cause: null, blame: { fire: 0 }, blameAt: {}, moraleBase: def.morale, supply, aura: false, wired: false, leaderNear: true,
-      delayUntil: 0, refuseUntil: 0, balk: { until: 0, count: 0 }, contactUntil: 0, contactSince: 0, inContact: false, halves: false, discoveredAt: -99,
+      delayUntil: 0, refuseUntil: 0, balk: { until: 0, count: 0 }, contactUntil: 0, contactSince: 0, inContact: false, halves: false, discoveredAt: -99, pressedAt: -99,
       // work in progress
       needPlan: false, planAt: 0, route: null, task: null, note: null, post: null, strayed: null, settled: true, sprung: false, sprungAt: -99, prey: [], noShot: false, gaveUp: false, almostAt: 0, rockets: 0, shells: 0, nadeAt: 0, dropped: null, firingAt: null, threat: null, dismounted: false, noiseAt: 0,
-      said: {}, nextRadio: 0, plates: kits.includes('plates'), radios: kits.includes('radios'), hasAT: false, kit: { left: def.drone ? 2 : 0, readyAt: 2 },
+      said: {}, nextRadio: 0, shutAt: -99, shortOf: null, plates: kits.includes('plates'), radios: kits.includes('radios'), hasAT: false, kit: { left: def.drone ? 2 : 0, readyAt: 2 },
     };
     this.squads.push(sq); this.index.squads[id] = sq; if (S.led && sq.groupId && this.squads.some(q => q !== sq && q.side === side && q.groupId === sq.groupId && S.led.includes(q.id))) S.led.push(id); // he leads that task force already
     const keys = veh ? people.map(() => (side === 'blue' ? 'carbine' : 'rifle')) : [...def.men].sort((p, q) => weaponValue(q) - weaponValue(p) || 0).slice(0, people.length);
@@ -1040,7 +1045,7 @@ export class Battle {
         morale: clamp(def.morale + p.xp * 14 - (hurt ? 12 : 0) - 20 * (1 - supply), 10, 100), fatigue: 0, weapon: veh ? newWeapon(key, 0.35) : newWeapon(key, ammo), backup: heavy ? newWeapon(side === 'blue' ? 'smg' : 'rifle', 0.4 * ammo) : null,
         shells: key === 'mortar' ? newWeapon('smokeshell', ammo) : null, frags: veh ? 0 : def.frag + (extra ? 2 : 0), smokes: veh ? 0 : def.smoke + (extra ? 1 : 0), charges: def.charges && i < def.charges ? 1 : 0,
         moving: false, running: false, firingUntil: -9, targetId: null, kills: 0, crew: veh,
-        up: 0, climb: 0, foeIn: false, path: null, pi: 0, goal: null, slot: i, dash: false, crawl: false, rejoin: false, startAt: 0, stuck: 0, stuckN: 0, markX: 0, markY: 0, markAt: -9, squeezeUntil: 0, skirtAt: 0, runAt: 0, beat: rng.int(0, 9), nextSeek: 0, panicUntil: 0,
+        up: 0, climb: 0, foeIn: false, path: null, pi: 0, goal: null, slot: i, dash: false, crawl: false, rejoin: false, startAt: 0, stuck: 0, stuckN: 0, markX: 0, markY: 0, markAt: -9, squeezeUntil: 0, skirtAt: 0, aside: null, askAt: 0, runAt: 0, beat: rng.int(0, 9), nextSeek: 0, panicUntil: 0,
         cover: 0, hitAt: -99, lookAt: 0, react: 0, since: 0, aim: null, lastAim: null, using: 0, killedBy: null, killedWith: null,
       };
       this.soldiers.push(s); this.index.soldiers[sid] = s; sq.soldierIds.push(sid); sq.men[p.id] = sid;
@@ -1053,33 +1058,42 @@ export class Battle {
       const v = {
         id: vid, squadId: id, side, type: roster.type, x: 0, y: 0, heading: 0, turret: 0, speed: 0, hp: D.hp * clamp(state.hp, 0.05, 1), maxHp: D.hp, startHp: D.hp * clamp(state.hp, 0.05, 1), state: state.immobile ? 'immobile' : 'ok', weapons: D.weapons.map(k => newWeapon(k, ammo)),
         reactive: kits.includes('reactive'), firingUntil: -9, targetId: null, smokes: D.armor.side > 15 ? 2 : 0, gone: false,
-        path: null, pi: 0, final: null, advance: null, evade: null, unstick: null, shun: null, stuck: 0, stuckN: 0, squeeze: 0, slid: 0, slidAt: null, waited: 0, wedged: false, backing: false, behind: null, lookAt: 0, react: 0, since: 0, aim: null, lastAim: null, lastHitBy: null, killedBy: null, killCause: null, lamedBy: null, leaveTries: 0,
+        path: null, pi: 0, final: null, advance: null, evade: null, unstick: null, shun: null, stuck: 0, stuckN: 0, squeeze: 0, slid: 0, slidAt: null, waited: 0, wedged: false, backing: false, behind: null, held: null, hit: null, calm: false, give: null, lets: null, round: null, roomAt: 0, beside: false, lookAt: 0, react: 0, since: 0, aim: null, lastAim: null, lastHitBy: null, killedBy: null, killCause: null, lamedBy: null, leaveTries: 0,
       };
       this.vehicles.push(v); this.index.vehicles[vid] = v; sq.vehicleId = vid; sq.ammo = vehicleAmmo(v);
     }
     return sq;
   }
 
-  // Puts a squad on the ground around a point, facing a way.
-  _stand(sq, x, y, facing, zone = null) { // with a zone nobody ends up outside it, as long as there is room
-    const v = sq.vehicleId && this.vehicle(sq.vehicleId), m = this.map;
+  // Puts a squad on the ground around a point, facing a way. Returns where men on foot expect the enemy from there.
+  _stand(sq, x, y, facing, zone = null, thick = false) { // with a zone nobody ends up outside it, as long as there is room. thick: see pickSpots()
+    const v = sq.vehicleId && this.vehicle(sq.vehicleId), m = this.map; let threat = null;
     if (v) {
-      const D = sq.def.vehicle; let at = null, out = null, tight = null;
-      for (let k = 0; k < 60 && !at && (!tight || k * 0.7 < tight.r + 12); k++) { // step aside when somebody is parked there already, or when nose or tail would stand in a tree or a container and there is a free place close by
-        const a = k * 2.4, r = k * 0.7, p = nearestOpen(m, clamp(x + Math.cos(a) * r, 1, m.w - 1), clamp(y + Math.sin(a) * r, 1, m.h - 1), 'veh', 10, D.wid);
-        if (p && !this.vehicles.some(u => u !== v && !u.gone && u.state !== 'destroyed' && this.squad(u.squadId).size && (u.x || u.y) && dist(u.x, u.y, p.x, p.y) < (D.len + this.squad(u.squadId).def.vehicle.len) / 2 + 0.8)) { if (zone && !inZone(zone, p)) out = out || p; else if (!standsFree(this, v, D, p.x, p.y, facing)) tight = tight || { ...p, r }; else if (!tight || (dist(p.x, p.y, tight.x, tight.y) < 12 && reachable(m, tight.x, tight.y, p.x, p.y, 'veh', D.wid))) at = p; }
-      }
-      at = at || tight || out || { x, y }; v.x = at.x; v.y = at.y; v.heading = facing; v.turret = facing; v.speed = 0; v.path = null;
+      const at = this._parking(sq, v, x, y, facing, zone); v.x = at.x; v.y = at.y; v.heading = facing; v.turret = facing; v.speed = 0; v.path = null;
     } else {
-      const men = menOf(this, sq); let at = nearestOpen(m, x, y, 'inf', 14) || { x, y };
-      for (let k = 1; zone && k < 90 && !inZone(zone, at); k++) { const a = k * 2.4, r = Math.sqrt(k) * 2.2, q = nearestOpen(m, clamp(x + Math.cos(a) * r, zone.x, zone.x + zone.w), clamp(y + Math.sin(a) * r, zone.y, zone.y + zone.h), 'inf', 2); if (q && inZone(zone, q)) at = q; }
-      const spots = pickSpots(this, sq, at.x, at.y, men.length, { radius: 6, zone, threat: { x: at.x + Math.cos(facing) * 70, y: at.y + Math.sin(facing) * 70 } });
+      const men = menOf(this, sq), f = this._footing(sq, x, y, facing, zone, thick, men.length), { spots } = f; threat = f.threat;
       men.forEach((s, i) => { const p = spots[i]; s.x = p.x; s.y = p.y; s.facing = facing; s.goal = { x: p.x, y: p.y }; s.path = null; s.moving = false; s.cover = m.cover(p.x, p.y, p.x + Math.cos(facing) * 40, p.y + Math.sin(facing) * 40); });
     }
     if (!v) takeFloors(this, sq);
     centre(this, sq); sq.facing = facing;
     if (sq.order.done || sq.settled) { sq.order.x = sq.x; sq.order.y = sq.y; sq.order.facing = facing; }
-    if (sq.post) { Object.assign(sq.post.order, { x: sq.x, y: sq.y, facing }); sq.post.spots = this._spots(sq); }
+    if (sq.post) { Object.assign(sq.post.order, { x: sq.x, y: sq.y, facing }); sq.post.spots = this._spots(sq); } return threat;
+  }
+
+  // Where a vehicle that is put down there really comes to stand. Changes nothing.
+  _parking(sq, v, x, y, facing, zone, eyes = null) {
+    const m = this.map, D = sq.def.vehicle, where = u => (eyes ? eyes.hull(u) : u); let at = null, out = null, tight = null;
+    for (let k = 0; k < 60 && !at && (!tight || k * 0.7 < tight.r + 12); k++) { // step aside when somebody is parked there already, or when nose or tail would stand in a tree or a container and there is a free place close by
+      const a = k * 2.4, r = k * 0.7, p = nearestOpen(m, clamp(x + Math.cos(a) * r, 1, m.w - 1), clamp(y + Math.sin(a) * r, 1, m.h - 1), 'veh', 10, D.wid);
+      if (p && !this.vehicles.some(u => u !== v && where(u) && !u.gone && u.state !== 'destroyed' && this.squad(u.squadId).size && (where(u).x || where(u).y) && dist(where(u).x, where(u).y, p.x, p.y) < (D.len + this.squad(u.squadId).def.vehicle.len) / 2 + 0.8)) { if (zone && !inZone(zone, p)) out = out || p; else if (!standsFree(this, v, D, p.x, p.y, facing)) tight = tight || { ...p, r }; else if (!tight || (dist(p.x, p.y, tight.x, tight.y) < 12 && reachable(m, tight.x, tight.y, p.x, p.y, 'veh', D.wid))) at = p; }
+    }
+    return at || tight || out || { x, y };
+  }
+  // The places of a team on foot that is put down there: { spots, threat }. Changes nothing. eyes: see foresight.js.
+  _footing(sq, x, y, facing, zone, thick, n, eyes = null) {
+    const m = this.map; let at = nearestOpen(m, x, y, 'inf', 14) || { x, y };
+    for (let k = 1; zone && k < 90 && !inZone(zone, at); k++) { const a = k * 2.4, r = Math.sqrt(k) * 2.2, q = nearestOpen(m, clamp(x + Math.cos(a) * r, zone.x, zone.x + zone.w), clamp(y + Math.sin(a) * r, zone.y, zone.y + zone.h), 'inf', 2); if (q && inZone(zone, q)) at = q; }
+    const threat = { x: at.x + Math.cos(facing) * 70, y: at.y + Math.sin(facing) * 70 }; return { threat, spots: pickSpots(this, sq, at.x, at.y, n, { radius: 6, zone, threat, thick: thick && grows(m, at.x, at.y), eyes }) };
   }
 
   // Sensible places without being asked: vehicles on the road, rifles forward in cover, mortar and guns behind them.
@@ -1112,8 +1126,8 @@ export class Battle {
     const p = best || { x: z.x + z.w / 2, y: z.y + z.h / 2 }; this._stand(sq, p.x, p.y, sq.side === this.defender ? this._watch(sq.side, p.x, p.y, a) : a, z);
   }
   // Two teams never share a spot: when one already stands there, the newcomer takes the nearest free ground beside it.
-  _beside(sq, at, z, veh) {
-    const gap = q => (veh || q.kind === 'vehicle' ? 8 : 4), free = p => !this.squads.some(q => q !== sq && q.active && q.side === sq.side && dist(q.x, q.y, p.x, p.y) < gap(q));
+  _beside(sq, at, z, veh, eyes = null) {
+    const gap = q => (veh || q.kind === 'vehicle' ? 8 : 4), where = q => (eyes ? eyes.where(q) : q), free = p => !this.squads.some(q => q !== sq && q.active && q.side === sq.side && dist(where(q).x, where(q).y, p.x, p.y) < gap(q));
     if (free(at)) return at;
     for (let r = 5; r <= 23; r += 3) for (let i = 0; i < 12; i++) {
       const a = i * Math.PI / 6, x = at.x + Math.cos(a) * r, y = at.y + Math.sin(a) * r; if (x < z.x || y < z.y || x > z.x + z.w || y > z.y + z.h) continue;
@@ -1123,14 +1137,20 @@ export class Battle {
     return at;
   }
   _place(side, cmd) {
+    const p = this._placing(side, cmd); if (!p.ok) return p; const { sq } = p, thick = p.thick && cmd.by !== 'ai';
+    const threat = this._stand(sq, p.x, p.y, p.facing, p.zone, thick); if (thick || sq.lair) sq.lair = thick;
+    if (threat && cmd.by !== 'ai') sq.threat = { ...threat, real: false }; // what they looked at from where they stood before counts no more
+    for (const o of [sq.order, ...sq.queue]) if (o.path) this._sketch(sq, o, null);
+    updateStatus(this, sq); return OK;
+  }
+  // Where that is: { ok, sq, x, y, facing, zone, thick }, or why it cannot. Changes nothing. Whoever is put down in brush goes into it.
+  _placing(side, cmd, eyes = null) {
     if (this.phase !== 'deploy') return no('The battle has already begun');
     const sq = this.squad(cmd.squadId), { x, y } = cmd; if (!sq || sq.side !== side) return no('Unknown squad');
     if (!Number.isFinite(x) || !Number.isFinite(y) || !this.map.inside(x, y)) return no('Pick a spot on the battlefield');
     const own = this.zoneOf(sq), post = sq.kind !== 'vehicle' && !inZone(own, { x, y }) && this._ownWorks(side, x, y);
     if (post) { // into the trench, facing the way it was dug
-      const box = this._dugout(post), at = this._beside(sq, post, box, false); this._stand(sq, at.x, at.y, post.facing, at === post ? box : { x: at.x - 5, y: at.y - 5, w: 10, h: 10 });
-      for (const o of [sq.order, ...sq.queue]) if (o.path) this._sketch(sq, o, null);
-      updateStatus(this, sq); return OK;
+      const box = this._dugout(post), at = this._beside(sq, post, box, false, eyes); return { ok: true, sq, x: at.x, y: at.y, facing: post.facing, zone: at === post ? box : { x: at.x - 5, y: at.y - 5, w: 10, h: 10 }, thick: false };
     }
     const z = this._within(own, x, y);
     if (!z) {
@@ -1138,11 +1158,9 @@ export class Battle {
       return no(`${side === this.attacker ? 'You start at your own edge of the map' : near ? 'Too close to where the enemy comes in' : 'That is outside the ground you hold'}. Send a squad there after Begin`);
     }
     const veh = sq.kind === 'vehicle'; let at = nearestOpen(this.map, x, y, veh ? 'veh' : 'inf', 10, veh ? sq.def.vehicle.wid : undefined);
-    if (at) at = this._beside(sq, at, z, veh);
+    if (at) at = this._beside(sq, at, z, veh, eyes);
     if (!at || at.x < z.x - 1 || at.y < z.y - 1 || at.x > z.x + z.w + 1 || at.y > z.y + z.h + 1) return no(veh ? 'No room for a vehicle there' : 'Nobody can stand there');
-    if (vehicleAt(this, at.x, at.y, veh ? 2 : 0.4, veh ? this.vehicle(sq.vehicleId) : null)) return no('There is a vehicle in the way');
-    const a = EDGE_ANGLE[sq.edge]; this._stand(sq, at.x, at.y, side === this.defender ? this._watch(side, at.x, at.y, a) : a, z);
-    for (const o of [sq.order, ...sq.queue]) if (o.path) this._sketch(sq, o, null);
-    updateStatus(this, sq); return OK;
+    if (vehicleAt(this, at.x, at.y, veh ? 2 : 0.4, veh ? this.vehicle(sq.vehicleId) : null, eyes)) return no('There is a vehicle in the way');
+    const a = EDGE_ANGLE[sq.edge]; return { ok: true, sq, x: at.x, y: at.y, facing: side === this.defender ? this._watch(side, at.x, at.y, a) : a, zone: z, thick: !veh && grows(this.map, x, y) };
   }
 }

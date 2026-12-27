@@ -129,7 +129,7 @@ export function hurt(b, s, dmg, cause) {
 
 function lame(b, v, cause) {
   if (v.state !== 'ok') return;
-  v.state = 'immobile'; v.speed = 0; v.path = null; v.evade = null; v.lamedBy = { x: cause.x, y: cause.y, weapon: cause.weapon };
+  v.state = 'immobile'; v.speed = 0; v.path = null; v.evade = null; v.unstick = null; v.give = null; v.lamedBy = { x: cause.x, y: cause.y, weapon: cause.weapon };
   b.radio(b.squad(v.squadId), 'immobile', [`we have lost our ${b.squad(v.squadId).def.vehicle.tracked ? 'tracks' : 'wheels'}, ${fireText(b, cause)}, we are stuck here`, `we are hit and cannot move, ${fireText(b, cause)}`], 'bad', { x: v.x, y: v.y, force: true });
 }
 
@@ -548,7 +548,8 @@ export function helpless(b, sq, o) {
 // Fire discipline for hiding and sneaking teams.
 function holdsFire(b, sq, t, reach) {
   const o = sq.order.type, d = t.d; if (o !== 'ambush' && o !== 'sneak') return false;
-  const found = b.time - sq.discoveredAt < 12 && sq.discoveredAt >= (sq.order.issuedAt || 0) && (o === 'sneak' || (!!sq.vehicleId && !sq.dismounted) || d < ANSWER); // a stray round is no reason to give the place away to somebody far off
+  const crew = !!sq.vehicleId && !sq.dismounted, at = o === 'sneak' || crew ? sq.discoveredAt : sq.pressedAt; // a stray round is no reason to give the place away, and neither is somebody far off
+  const found = b.time - at < 12 && at >= (sq.order.issuedAt || 0) && (o === 'sneak' || crew || d < ANSWER);
   if (o === 'sneak') return !(found || d < 14);
   if (sq.sprung) return false;
   const aimed = d < RAISED && t.e.targetId && sq.soldierIds.includes(t.e.targetId); // he has seen one of us: now or never
@@ -889,11 +890,13 @@ function smokeGrows(b, sq, o) {
   if (b.time >= o.clearAt || (sq.queue.length && !CROSSING.has(sq.queue[0].type))) b.finishOrder(sq); else sq.note = 'Waiting for the smoke';
   return true;
 }
+const REACH = 57; // metres the launchers of a vehicle throw, and the couple he may stop short
 function popSmoke(b, sq, v, o) {
   if (smokeGrows(b, sq, o)) return;
   if (v.smokes <= 0) { v.path = null; b.radio(sq, 'nosmoke', ['smoke launchers are empty'], 'warn', { every: 8, force: true }); b.finishOrder(sq); return; }
-  if (v.path) return;
-  v.smokes--; const d = Math.min(55, dist(v.x, v.y, o.x, o.y)), a = angleTo(v.x, v.y, o.x, o.y);
+  if (v.path || v.unstick || v.give) return;
+  if (dist(v.x, v.y, o.x, o.y) > REACH) { if (!(sq.said.noway >= (o.startedAt || 0))) b.radio(sq, 'farsmoke', [`we cannot get close enough to put smoke on ${placeName(b, o.x, o.y)}, we are staying here`, `${placeName(b, o.x, o.y)} is out of reach for our smoke, and we cannot get any closer`], 'warn', { x: o.x, y: o.y, ...(o.by === 'ai' ? { every: 90 } : { every: 8, force: true }) }); b.finishOrder(sq); return; } // rather none than in the wrong place
+  v.smokes--; const d = Math.min(REACH, dist(v.x, v.y, o.x, o.y)), a = angleTo(v.x, v.y, o.x, o.y);
   for (const k of [-0.16, 0, 0.16]) launch(b, { id: v.id, x: v.x, y: v.y, side: v.side, squadId: sq.id }, 'smokeg', v.x + Math.cos(a + k) * d, v.y + Math.sin(a + k) * d);
   b.radio(sq, 'smoke', ['smoke launched', `smoke on ${placeName(b, o.x, o.y)}`], 'info', { x: o.x, y: o.y, every: 10 }); smokeOut(b, sq, o, d);
 }

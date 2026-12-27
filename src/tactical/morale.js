@@ -38,6 +38,7 @@ export function fireText(b, cause) {
 
 // ---- Suppression -----------------------------------------------------------------------------
 
+export const SHOT_AT = 15; // fright from which it is more than a stray round
 export function suppress(b, s, amount, cause) {
   if (!onField(s) || !(amount > 0)) return;
   const sq = b.squad(s.squadId);
@@ -50,7 +51,7 @@ export function suppress(b, s, amount, cause) {
   s.morale = clamp(s.morale - gain * 0.045, 0, 100);
   s.hitAt = b.time;
   sq.contactUntil = Math.max(sq.contactUntil, b.time + 4);
-  sq.discoveredAt = b.time;
+  sq.discoveredAt = b.time; if (s.suppression > SHOT_AT) sq.pressedAt = b.time;
   if (!cause) return;
   blame(sq, 'fire', gain * 0.05, cause);
   // Keep the cause that hurts most right now, not merely the last bullet.
@@ -353,6 +354,7 @@ export function updateStatus(b, sq, men = null) {
   if (sq.refuseUntil > b.time) return setStatus(sq, 'refusing', `Refusing: ${nerveText(b, sq)}`);
   if (sq.pinned) return setStatus(sq, 'pinned', `Pinned: ${describeCause(b, sq, 'fire')}`);
   if (o.type === 'retreat') return setStatus(sq, 'moving', b.sides[sq.side].withdrawing ? 'Withdrawing' : `Falling back: ${nerveText(b, sq)}`);
+  if (b.time - sq.shutAt < 11 && b.sides[sq.side].withdrawing) return setStatus(sq, 'ready', 'Cannot get out: the way is closed');
   const lame = v && v.state === 'immobile' ? `Cannot move: ${fireText(b, v.lamedBy)}` : null;
   if (sq.morale < SHAKEN_BELOW) return setStatus(sq, 'shaken', `Shaken: ${nerveText(b, sq)}`);
   if (sq.waiting) return setStatus(sq, 'waiting', `Waiting for go-code ${o.goCode}`);
@@ -363,8 +365,9 @@ export function updateStatus(b, sq, men = null) {
     return setStatus(sq, 'firing', t ? `Firing at ${placeName(b, t.x, t.y)}` : 'Firing');
   }
   if (sq.task) return setStatus(sq, 'moving', sq.task.text || 'Working');
-  if (v ? Math.abs(v.speed) > 0.4 || (v.path && !o.done && v.state === 'ok') : !sq.settled && men.some(s => (s.moving || (s.path && !o.done)) && !s.dash)) {
+  if (v ? Math.abs(v.speed) > 0.4 || ((v.path || v.give) && !o.done && v.state === 'ok') : !sq.settled && men.some(s => (s.moving || (s.path && !o.done)) && !s.dash)) {
     if (o.type === 'fire') return setStatus(sq, 'moving', `${v ? 'Driving' : 'Moving'} to get a clear shot`);
+    const past = v && v.lets && Math.abs(v.speed) < 0.4 && b.vehicle(v.lets.by); if (past) return setStatus(sq, 'moving', `Letting ${b.squad(past.squadId).name} past`);
     const verb = VERBS[o.type] || 'Moving to';
     return setStatus(sq, 'moving', `${v ? 'Driving to' : verb} ${placeName(b, o.x, o.y)}`);
   }

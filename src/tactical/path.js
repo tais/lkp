@@ -5,13 +5,18 @@
 //     reachable spot when the goal is blocked or cut off. null only when the start itself is hopelessly stuck.
 //     width: vehicle width in metres (default 3.6, a tank). crush:false = never flatten low walls and sandbags.
 //     avoid(x, y): extra cost per metre at that tile (>= 0, Infinity = never go there).
+//   pathEnd(map, x0,y0, x1,y1, { mode, width? }) -> {x,y} | null    // the last point findPath would give, without looking for the way
 //   nearestOpen(map, x, y, mode, r = 12, width?, crush?) -> {x,y} | null   // a vehicle in a sealed yard may be sent up to 3r away
 //     On foot the wall of a house means the house: the nearest floor inside, not the pavement on this side of it.
 //   areaAt(map, x, y, mode, width?, crush?) -> tiles in the connected area there
-//   findCover(map, x, y, { radius, threat, count, taken, home? }) -> [{x,y,score}]
+//   findCover(map, x, y, { radius, threat, count, taken, home?, only?, apart?, crowd? }) -> [{x,y,score}]
 //     home: a building id. Then only places inside that house, the windows and doors that look at the threat first.
 //     Those that really see that way have `sees: true`.
+//     only: a set of tiles, nothing else counts. apart, crowd: from how near they get in each other's way, and how much.
+//   thicket(map, x, y, r) -> set of tiles    // the brush, wood, field or hedge that this spot belongs to
 //   reachable(map, x0,y0, x1,y1, mode, width?, crush?) -> bool    // cheap, cached
+//   wayOut(map, x, y, test, { mode, width?, plough?, avoid?, max }) -> [{x,y}] | null
+//     For whoever has to make room: the way to the nearest place, by the ground he has to cover, where test(x, y) is true. null when there is none within `max`.
 import { hyp as root } from '../core/math.js';
 import { T, TILES } from '../data/tiles.js';
 
@@ -200,10 +205,10 @@ function extraAt(S, p, W, avoid) {
 }
 
 // ---------------------------------------------------------------- A*
-export function findPath(map, x0, y0, x1, y1, opts = {}) {
-  const { mode = 'inf', width, crush = true, plough = false, avoid = null, maxNodes = Infinity } = opts;
+// Where a way begins and where it ends: { start, own, goal, last }, or null when the start is hopelessly stuck.
+function endsOf(map, L, mode, x0, y0, x1, y1) {
   if (!(Number.isFinite(x0) && Number.isFinite(y0) && Number.isFinite(x1) && Number.isFinite(y1))) return null;
-  const L = getLayer(map, mode, width, crush, plough), { W, cost } = L, comp = components(L), sizes = L.sizes;
+  const { W, cost } = L, comp = components(L), sizes = L.sizes;
 
   // Start: normally the tile we are on. When that is blocked (or, for a vehicle, a tight pocket) step out of it first.
   let start = cellOf(map, W, x0, y0); const own = start;
@@ -225,7 +230,15 @@ export function findPath(map, x0, y0, x1, y1, opts = {}) {
       }
     }
   }
-  const S = space(cost.length), last = exact ? { x: x1, y: y1 } : { x: cx(goal, W), y: cy(goal, W) };
+  return { start, own, goal, last: exact ? { x: x1, y: y1 } : { x: cx(goal, W), y: cy(goal, W) } };
+}
+export function pathEnd(map, x0, y0, x1, y1, { mode = 'inf', width, crush = true, plough = false } = {}) {
+  const E = endsOf(map, getLayer(map, mode, width, crush, plough), mode, x0, y0, x1, y1); return E && E.last;
+}
+export function findPath(map, x0, y0, x1, y1, opts = {}) {
+  const { mode = 'inf', width, crush = true, plough = false, avoid = null, maxNodes = Infinity } = opts;
+  const L = getLayer(map, mode, width, crush, plough), { W, cost } = L, E = endsOf(map, L, mode, x0, y0, x1, y1); if (!E) return null;
+  const { start, own, goal, last } = E, S = space(cost.length);
   const lead = start !== own ? { x: cx(start, W), y: cy(start, W) } : null; // first waypoint when stepping out of a wall
   S.gen++;
   if (start === goal) return lead ? [lead, last] : [last];
@@ -266,6 +279,26 @@ export function findPath(map, x0, y0, x1, y1, opts = {}) {
   const out = pull(L, S, pts, cells, avoid, mode === 'inf');
   if (lead) out.unshift(lead);
   return out;
+}
+
+// The same search without a place to go to: it stops at the first tile that will do. What may not be crossed at all costs FAR in avoid().
+export const FAR = 1e4;
+export function wayOut(map, x0, y0, test, { mode = 'inf', width, plough = false, avoid = null, max = 20 } = {}) {
+  const L = getLayer(map, mode, width, true, plough), { W, cost } = L, S = space(cost.length), { g, f, from, pos, seen, done, heap } = S, gen = ++S.gen, start = cellOf(map, W, x0, y0);
+  const at = p => cost[p] + (avoid ? extraAt(S, p, W, avoid) : 0); g[start] = f[start] = 0; from[start] = -1; seen[start] = gen; heap[0] = start; pos[start] = 0; S.size = 1;
+  while (S.size) {
+    const p = heapPop(S); done[p] = gen; if (g[p] > max) return null;
+    if (cost[p] < Infinity && test(cx(p, W), cy(p, W))) {
+      const cells = []; for (let q = p; q >= 0; q = from[q]) cells.push(q); cells.reverse(); const pts = cells.map(q => ({ x: cx(q, W), y: cy(q, W) })); if (pts.length > 1) pts[0] = { x: x0, y: y0 }; return pull(L, S, pts, cells, avoid, mode === 'inf');
+    }
+    const here = cost[p] < Infinity ? Math.min(at(p), FAR) : 1; // whoever stands in a hull, or on a stump, may walk out of it
+    for (let k = 0; k < 8; k++) {
+      const dx = k < 4 ? [1, -1, 0, 0][k] : k & 1 ? -1 : 1, dy = k < 4 ? [0, 0, 1, -1][k] : k < 6 ? 1 : -1, q = p + dx + dy * W; if (cost[q] === Infinity || done[q] === gen || (dx && dy && (cost[p + dx] === Infinity || cost[p + dy * W] === Infinity))) continue;
+      const ng = g[p] + (dx && dy ? SQ2 : 1) * ((p === start ? 1 : here) + at(q)) * 0.5;
+      if (seen[q] === gen) { if (ng >= g[q]) continue; g[q] = f[q] = ng; from[q] = p; heapUp(S, pos[q]); } else { seen[q] = gen; g[q] = f[q] = ng; from[q] = p; heap[S.size] = q; heapUp(S, S.size++); }
+    }
+  }
+  return null;
 }
 
 // String pulling: replace runs of tiles by straight lines, but only when the line is free and does not leave good
@@ -329,7 +362,7 @@ export function nearestOpen(map, x, y, mode = 'inf', r = 12, width, crush = true
 // Walks outward from x,y so that only spots a soldier can really get to are considered, scores each one, and picks
 // them one at a time so that a team spreads out instead of bunching behind the same corner.
 export function findCover(map, x, y, opts = {}) {
-  const { radius = 12, threat = null, count = 1, taken = [], home = -1 } = opts;
+  const { radius = 12, threat = null, count = 1, taken = [], home = -1, only = null, apart = 3, crowd = 0.10 } = opts;
   const L = getLayer(map, 'inf'), { W, cost } = L, S = space(cost.length), { g, f, seen, done, heap } = S;
   let start = cellOf(map, W, x, y);
   if (cost[start] === Infinity) start = nearestCell(map, W, x, y, 12, p => cost[p] < Infinity);
@@ -340,7 +373,7 @@ export function findCover(map, x, y, opts = {}) {
     const p = heapPop(S); done[p] = gen;
     const px = cx(p, W), py = cy(p, W);
     if (home >= 0) { if ((px - x) ** 2 + (py - y) ** 2 <= r2 && map.building[tileOf(map, W, p)] === home) cand.push(postAt(map, p, px, py, threat, g[p], radius, home)); }
-    else if ((px - x) ** 2 + (py - y) ** 2 <= r2 || p === start) cand.push({ p, x: px, y: py, score: spotScore(map, px, py, threat, g[p], radius) });
+    else if (((px - x) ** 2 + (py - y) ** 2 <= r2 || p === start) && (!only || only.has(tileOf(map, W, p)))) cand.push({ p, x: px, y: py, score: spotScore(map, px, py, threat, g[p], radius) });
     for (let k = 0; k < 4; k++) {
       const q = p + (k === 0 ? 1 : k === 1 ? -1 : k === 2 ? W : -W);
       if (cost[q] === Infinity || done[q] === gen) continue;
@@ -365,7 +398,7 @@ export function findCover(map, x, y, opts = {}) {
       for (const u of used) {
         const d2 = (u.x - c.x) ** 2 + (u.y - c.y) ** 2;
         if (d2 < (home < 0 || c.open ? 1.44 : 3.6)) { clash = true; break; } // elbow room: a small house is full at some point
-        if (d2 < 9) s -= 0.10 * (1 - Math.sqrt(d2) / 3);
+        if (d2 < apart * apart) s -= crowd * (1 - Math.sqrt(d2) / apart);
       }
       if (clash) { c.used = true; continue; }
       if (s > bs) { bs = s; best = c; }
@@ -377,6 +410,23 @@ export function findCover(map, x, y, opts = {}) {
 }
 
 const AROUND = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+// What grows high enough to hide in, out of doors.
+const GROWS = new Set([T.CROPS, T.BUSH, T.TREE, T.HEDGE]), PAVED = new Set([T.ROAD, T.PAVEMENT, T.BRIDGE, T.CONCRETE]), LOOSE = 5; // metres between two bushes that still belong together, but never across a road
+export const grows = (map, x, y) => GROWS.has(map.tile(x, y)) && map.buildingAt(x, y) < 0;
+export function thicket(map, x, y, r) {
+  const out = new Set(), seen = new Map(); if (!grows(map, x, y)) return out;
+  const w = map.w, first = map.idx(x, y), list = [first], fx = first % w, fy = (first / w) | 0; seen.set(first, 0); out.add(first);
+  for (let i = 0; i < list.length; i++) { // seen: metres walked since the last thing that grows
+    const p = list[i], px = p % w, py = (p / w) | 0, far = seen.get(p) + 1;
+    for (const [dx, dy] of AROUND) {
+      const tx = px + dx, ty = py + dy; if (tx < 0 || ty < 0 || tx >= w || ty >= map.h || (tx - fx) ** 2 + (ty - fy) ** 2 > r * r) continue;
+      const q = ty * w + tx, was = seen.get(q); if (was === 0 || map.building[q] >= 0 || PAVED.has(map.tiles[q]) || TILES[map.tiles[q]].inf === Infinity) continue;
+      const g = GROWS.has(map.tiles[q]), gap = g ? 0 : far; if (gap > LOOSE || was <= gap) continue;
+      seen.set(q, gap); list.push(q); if (g) out.add(q);
+    }
+  }
+  return out;
+}
 function spotScore(map, x, y, threat, walk, radius) {
   const tile = map.tile(x, y), inside = map.buildingAt(x, y) >= 0;
   let s = map.coverScore(x, y, threat) * (threat ? 1 : 1.25);

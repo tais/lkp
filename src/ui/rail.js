@@ -5,7 +5,7 @@ import { MAX_FIELDED, groupColor } from '../core/constants.js';
 import { forcesIn, membersOf, keyOf, leaderOf, inAction, lostRide } from './hand.js';
 import { h, setText, setClass, setAttr, setStyle, setHtml, show, onPress, KeyedList } from './dom.js';
 import { icon, unitIcon } from './icons.js';
-import { SIGNS } from './signs.js';
+import { SIGNS, PLACE_SIGNS } from './signs.js';
 import { shiftClicks } from './troops.js';
 import { tip } from './tooltip.js';
 import { plural, squadLine, squadTone, moraleWord, suppressionWord, ammoWord, soldierMark, cap, listText } from './format.js';
@@ -81,7 +81,7 @@ export class Rail {
   make(sq) {
     const row = { sq, men: [], id: sq.id, lost: null, hitAt: -99 };
     row.num = h('span.tile-key'); row.sign = h('span.tile-sign'); row.pips = h('span.tile-men', { 'aria-hidden': 'true' });
-    row.btn = h('button.tile', { 'aria-pressed': 'false' }, row.num, row.sign, row.pips);
+    row.btn = h('button.tile', { 'aria-pressed': 'false' }, row.num, row.sign, h('span.tile-hid', { html: PLACE_SIGNS.hides }), row.pips);
     onPress(row.btn, e => this.actions.select(row.id, this.adds(e))); row.btn.addEventListener('dblclick', () => this.actions.focusSquad(row.id));
     tip(row.btn, () => {
       const s = row.sq, line = squadLine(s), g = this.force(s.groupId);
@@ -121,7 +121,7 @@ export class Rail {
     this.state = state; const on = state.view.selected, { battle } = state;
     for (const f of this.forces.rows.values()) {
       const all = f.fit.length > 0 && f.fit.every(id => on.has(id)); setClass(f.pick, 'is-selected', all); setAttr(f.pick, 'aria-pressed', all ? 'true' : 'false');
-      for (const row of f.list.rows.values()) { const mine = on.has(row.id); setClass(row.btn, 'is-selected', mine); setAttr(row.btn, 'aria-pressed', mine ? 'true' : 'false'); setClass(row.btn, 'is-firing', firing(battle, row.sq)); }
+      for (const row of f.list.rows.values()) { const mine = on.has(row.id); setClass(row.btn, 'is-selected', mine); setAttr(row.btn, 'aria-pressed', mine ? 'true' : 'false'); setClass(row.btn, 'is-firing', firing(battle, row.sq)); setClass(row.btn, 'is-hid', !!state.view.hid && state.view.hid.has(row.id)); }
     }
     for (const row of this.teams.rows.values()) { const all = row.ids.length > 0 && row.ids.length === on.size && row.ids.every(id => on.has(id)); setClass(row.el, 'is-on', all); setAttr(row.el, 'aria-pressed', all ? 'true' : 'false'); }
     show(this.store, on.size > 0); show(this.teamLine, on.size > 0 || this.teams.rows.size > 0);

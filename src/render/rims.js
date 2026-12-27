@@ -1,19 +1,15 @@
 // The figures and vehicles of the sprite bank as one flat shape in one colour, a little wider all round, and what can be
 // made of it: only the line round it, or a small plain figure for when a man is a few pixels.
 import { SpriteBank, Pen, VEHICLE_SHAPE } from './sprites.js';
-import { makeCanvas } from './pencil.js';
 import { TAU, clamp } from '../core/math.js';
 
 // The bank paints at 8, 16 or 32 px a metre and stretches that. A line would be half as thick again at one zoom as at another, so lines are painted at the size they are shown.
 const ROOM = 16 * 1024 * 1024;                               // canvas memory of the men of one bank of lines, a third of it for the parts of vehicles
-const SHEETS = 24;                                           // vehicles whose line is kept, the one drawn longest ago goes first
 const exact = ppm => Math.round(8 * Math.pow(1.12, Math.round(Math.log(clamp(ppm, 6, 44) / 8) / Math.log(1.12))) * 4) / 4;
 
 export const WHEELS = new Set(['vehicle', 'tank', 'aa', 'cmdv', 'truck']);   // the kinds of report that are about a vehicle
 export class RimBank extends SpriteBank {
   constructor(light, color, edge, hair = null) { super(light); this.dpr = 1; this.color = color; this.edge = edge; this.hair = hair; this.room = ROOM; } // edge: px, and 0 is the shape itself. hair: a thin second colour outside the line
-  // The list of figures grows with every zoom. What nobody needed for the longest time goes, but never what this picture or the last one showed.
-  begin() { super.begin(); if (this.bytes < this.room) return; for (const [k, e] of [...this.items].sort((a, b) => a[1].used - b[1].used)) { if (this.bytes < this.room * 0.7 || e.used >= this.frame - 1) break; this.items.delete(k); this.bytes -= e.bytes; e.cv.width = e.cv.height = 1; } }
   render(g, cx, cy, ppm, angle, lift, draw, clipW) {
     const p = new Pen(g); g.save(); g.beginPath(); g.rect(cx - clipW / 2, cy - clipW / 2, clipW, clipW); g.clip(); g.translate(cx, cy); g.rotate(angle); g.scale(ppm, ppm);
     for (const [c, px] of this.hair ? [[this.hair, this.edge + 0.8], [this.color, this.edge]] : [[this.color, this.edge]]) { p.sil = c; p.grow = px ? Math.max(0.04, px * this.dpr / ppm) : 0; draw(p, 0, 0); } g.restore();
@@ -29,17 +25,13 @@ export class LineBank extends RimBank {
 // The line round somebody who is in sight. A man is painted once and kept. Hull and turret turn apart from each other, so
 // a vehicle is laid on a sheet of its own, its inside is taken out of it, and the line that is left is kept until one of them turns.
 export class EdgeBank extends LineBank {
-  constructor(light, color, edge, hair) { super(light, color, edge, hair); this.outer = new RimBank(light, color, edge, hair); this.inner = new RimBank(light, color, 0); this.outer.room = this.inner.room = ROOM / 3; this.sheets = new Map(); }
+  constructor(light, color, edge, hair) { super(light, color, edge, hair); this.outer = new RimBank(light, color, edge, hair); this.inner = new RimBank(light, color, 0); this.outer.room = this.inner.room = ROOM / 3; }
   size(ppm) { return exact(ppm); }
   begin() { super.begin(); for (const k of [this.outer, this.inner]) { k.dpr = this.dpr; k.begin(); } }
-  dispose() { super.dispose(); this.outer.dispose(); this.inner.dispose(); for (const c of this.sheets.values()) c.width = c.height = 1; this.sheets.clear(); }
+  dispose() { super.dispose(); this.outer.dispose(); this.inner.dispose(); }
   vehicle(ctx, x, y, heading, turret, scale, dpr, side, type, state) {
-    const s = VEHICLE_SHAPE[type] || VEHICLE_SHAPE.mrap, r = Math.ceil((Math.max(s.half, Math.abs(s.pivot) + s.reach) + 0.6) * scale) + 4, n = Math.ceil(2 * r * dpr), key = `${type}${side}${heading.toFixed(2)}|${turret.toFixed(2)}|${(scale * dpr).toFixed(2)}`; let c = this.sheets.get(key);
-    if (!c) {
-      if (this.sheets.size >= SHEETS) { const [old] = this.sheets.keys(); c = this.sheets.get(old); this.sheets.delete(old); } else c = makeCanvas(n, n);
-      c.width = c.height = n; const g = c.getContext('2d'); g.save(); g.scale(dpr, dpr); for (const [bank, how] of [[this.outer, 'source-over'], [this.inner, 'destination-out']]) { g.globalCompositeOperation = how; bank.vehicle(g, n / dpr / 2, n / dpr / 2, heading, turret, scale, dpr, side, type, state, 0); } g.restore();
-    } else this.sheets.delete(key);
-    this.sheets.set(key, c); ctx.drawImage(c, x - n / dpr / 2, y - n / dpr / 2, n / dpr, n / dpr); this.drawn++;
+    const s = VEHICLE_SHAPE[type] || VEHICLE_SHAPE.mrap, r = Math.ceil((Math.max(s.half, Math.abs(s.pivot) + s.reach) + 0.6) * scale) + 4;
+    this.joined(ctx, x, y, `${type}${side}${heading.toFixed(2)}|${turret.toFixed(2)}|${(scale * dpr).toFixed(2)}`, Math.ceil(2 * r * dpr), dpr, [[this.outer, 'source-over'], [this.inner, 'destination-out']], (bank, g, m) => bank.vehicle(g, m, m, heading, turret, scale, dpr, side, type, state, 0));
   }
 }
 // A man of a few pixels: one flat red shape with a hair of dark round it, so men who lie side by side can be counted.
@@ -94,6 +86,6 @@ export class ShadeBank extends SpriteBank {
       };
       g.save(); g.translate(W / 2, H / 2); g.scale(left ? -K : K, K); g.lineCap = 'round'; g.lineJoin = 'round'; if (hot) coat(HOT, 2.7); coat(EDGE, 0.7); coat(this.pale, 0); g.strokeStyle = EDGE; g.lineWidth = wide; g.beginPath(); g.moveTo(gx, gy); g.lineTo(gx + ux * len, gy + uy * len); g.stroke(); g.restore();
     });
-    ctx.drawImage(e.cv, Math.round(x * d - W / 2) / d, Math.round(y * d - H / 2) / d, W / d, H / d); this.drawn++;
+    ctx.drawImage(e.cv, e.x, e.y, e.w, e.h, (Math.round(x * d - W / 2) + e.dx + W / 2) / d, (Math.round(y * d - H / 2) + e.dy + H / 2) / d, e.w / d, e.h / d); this.drawn++;
   }
 }

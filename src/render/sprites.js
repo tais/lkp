@@ -1,46 +1,61 @@
-// Soldiers, vehicles and drones seen from straight above. Everything is drawn once per type, side, pose and heading
-// into small canvases, with light from the same sun as the terrain, and copied from there. What they look like: men.js and vehicles.js.
+// Soldiers, vehicles and drones seen from straight above. Everything is painted once per type, side, pose and heading, with light
+// from the same sun as the terrain, kept on a few sheets and copied from there. What they look like: men.js and vehicles.js.
 import { TAU, clamp } from '../core/math.js';
 import { UNIT_TYPES } from '../data/units.js';
 import { makeCanvas, seedOf } from './pencil.js';
-import { Pen, plate, tone, parseColor, worn } from './pen.js';
+import { Pen, Ruler, plate, tone, parseColor, worn } from './pen.js';
 import { figure, slice, heightOf, plain } from './men.js';
 import { PAINT, HULL, TURRET, VEHICLE_SHAPE, CIVIL, skinOf, dish } from './vehicles.js';
 export { Pen, plate, tone, parseColor, PAINT, VEHICLE_SHAPE };
 
 export const HEADINGS = 32;
-const COLS = 8;                                               // headings of a man on one strip
 const MEN = [9, 12, 16, 24, 32], CARS = [8, 12, 20, 32];     // px a metre the pictures are painted at. The first one that is large enough is used, so nothing is ever blown up
 const MAX_BYTES = 48 * 1024 * 1024;                           // canvas memory we allow ourselves before dropping the oldest pictures
+const LOT = 24, WAIT = 20, PAGE = 512;                        // new pictures move to a sheet when there are so many of them, or after so many frames. px: a sheet, the first two are smaller
 const INK = '#14150f', first = (list, ppm) => list.find(s => ppm <= s * 1.03) || list[list.length - 1];
-let spare = null, sheet = null;                               // the canvases on which shadows and see-through vehicles are put together, one for all
+const SHEETS = 24;                                           // vehicles that are kept put together, the one drawn longest ago goes first
+let spare = null;                                             // the canvas on which shadows are put together, one for all
 
 const ASH = [58, 52, 47];                                      // on a wreck instead of mud
 const CRATES = [[-0.55, -0.42, 0.06], [0.5, -0.5, -0.12], [-0.5, 0.32, -0.05], [0.56, 0.24, 0.2], [0.02, 0.98, 0.5], [-0.1, -1.1, -0.3]]; // metres from the middle of the stack, and how each one lies
 // ---------- the bank ----------
 export class SpriteBank {
   // light: { x, y } unit direction shadows fall, len = shadow length per metre of height. mud: the soil of the land, for everything that drives through it.
-  constructor(light, { mud = null } = {}) { this.light = light || { x: 0.6, y: 0.8, len: 1 }; this.mud = mud; this.items = new Map(); this.bytes = 0; this.frame = 0; this.drawn = 0; this.fresh = 0; this.row = []; this.nth = 0; }
+  // items: every picture there is. own: those still on the canvas they were painted on. pages: the sheets. bytes: of the pictures. held: of the sheets, room is the most they may take.
+  constructor(light, { mud = null } = {}) { this.light = light || { x: 0.6, y: 0.8, len: 1 }; this.mud = mud; this.items = new Map(); this.own = []; this.pages = []; this.idle = []; this.sheets = new Map(); this.lent = 0; this.room = MAX_BYTES; this.bytes = 0; this.held = 0; this.full = 0; this.frame = 0; this.drawn = 0; this.fresh = 0; this.row = []; this.nth = 0; }
   // New pictures a frame, as long as there is another one to show meanwhile. Banks of lines have no limit: their pictures end up on sheets that stay.
   get most() { return this.edge === undefined ? 6 : Infinity; }
-  begin() { this.frame++; this.drawn = 0; this.fresh = 0; this.row.length = Math.min(this.row.length, this.nth); this.nth = 0; }
-  dispose() { for (const e of this.items.values()) { e.cv.width = 1; e.cv.height = 1; } this.items.clear(); this.row = []; this.bytes = 0; }
+  // Sheets are only written to here, before anything is copied from them: in some browsers writing to one that is in use costs a copy of all of it.
+  begin() {
+    this.frame++; this.drawn = 0; this.fresh = 0; this.row.length = Math.min(this.row.length, this.nth); this.nth = 0; if (this.own.length >= LOT || (this.own.length && this.frame - this.own[0].born > WAIT)) this.settle();
+    if (this.held > Math.max(this.full, this.room)) this.tidy();
+  }
+  dispose() { for (const cv of [...[...this.own, ...this.pages].map(e => e.cv), ...this.sheets.values()]) cv.width = cv.height = 1; this.items.clear(); this.sheets.clear(); this.own = []; this.pages = []; this.idle = []; this.row = []; this.bytes = this.held = this.full = 0; }
   size(ppm, list = MEN) { return first(list, ppm); }
-  entry(key, w, h, make) {
+  // One picture of w by h px, painted on a canvas of its own and shown from there for a while. cost: see most. The empty px round it are left out, because they cost as much to copy as the others.
+  // x, y, w, h: where it lies on cv. dx, dy: from the middle of the picture to that corner. cell: how wide it was with everything round it.
+  entry(key, w, h, make, cost = 0) {
     let e = this.items.get(key);
-    if (!e) {
-      const cv = makeCanvas(w, h);
-      e = { cv, g: cv.getContext('2d'), have: 0, bytes: w * h * 4, used: 0 };
-      this.items.set(key, e); this.bytes += e.bytes; if (this.bytes > MAX_BYTES) this.evict(e);
-      if (make) make(e);
+    if (!e || !e.have) {
+      const r = new Ruler(w, h); make({ g: r }); const [x, y, W, H] = r.whole(),
+        cv = this.idle.pop() || makeCanvas(w, h), g = cv.getContext('2d'); if (!g) throw new Error('no canvas to paint on'); cv.width = w; cv.height = h; if (e) this.bytes -= e.bytes; this.items.set(key, e = { cv, g, have: 1, cell: w, x, y, w: W, h: H, dx: x - w / 2, dy: y - h / 2, bytes: W * H * 4, born: this.frame, used: 0 });
+      this.own.push(e); this.bytes += e.bytes; this.fresh += cost; make(e);
     }
     e.used = this.frame; return e;
   }
-  evict(keep) {
-    const old = [...this.items].filter(([, e]) => e !== keep && e.used < this.frame).sort((a, b) => a[1].used - b[1].used);
-    for (const [k, e] of old) {
-      if (this.bytes < MAX_BYTES * 0.75) break; this.items.delete(k); this.bytes -= e.bytes; e.have = 0; e.cv.width = 1; e.cv.height = 1;
-    }
+  // The new ones move to the last sheet, many at a time and the tallest first, so the rows are full. A browser short of memory gives no sheet: then they stay where they are until the next time.
+  settle() { const late = []; for (const e of this.own.splice(0, LOT * 2).sort((a, b) => b.h - a.h)) { const { cv } = e; if (e.have && (late.length || !this.lay(e))) { e.born = this.frame; late.push(e); continue; } cv.width = cv.height = 1; if (this.idle.length < LOT) this.idle.push(cv); } this.own.push(...late); }
+  lay(e) {
+    let s = this.pages[this.pages.length - 1]; if (s && s.x + e.w > s.n) { s.y += s.h + 1; s.x = s.h = 0; }
+    if (!s || s.y + e.h > s.n || e.w > s.n) { let n = this.pages.length > 1 ? PAGE : 128 << this.pages.length; while (n < Math.max(e.w, e.h)) n *= 2; const cv = makeCanvas(n, n), g = cv.getContext('2d'); if (!g) return false; this.pages.push(s = { cv, g, n, x: 0, y: 0, h: 0 }); this.held += n * n * 4; }
+    s.g.drawImage(e.cv, e.x, e.y, e.w, e.h, s.x, s.y, e.w, e.h); e.cv = s.cv; e.g = s.g; e.x = s.x; e.y = s.y; s.x += e.w + 1; s.h = Math.max(s.h, e.h); return true;
+  }
+  // Too much of it: what was used last moves to new sheets, sheet by sheet, and the rest goes. What is on the screen always stays, and if that is more than there is room for, then so be it.
+  tidy() {
+    const on = new Map(this.pages.map(s => [s.cv, []])); let left = this.room * 0.4;
+    for (const [k, e] of [...this.items].sort((a, b) => b[1].used - a[1].used)) { const l = on.get(e.cv); if (!l) continue; left -= e.bytes; if (left > 0 || e.used >= this.frame - 2) l.push(e); else { this.items.delete(k); this.bytes -= e.bytes; e.have = 0; } }
+    for (const { cv, n } of this.pages.splice(0)) { for (const e of on.get(cv).sort((a, b) => b.h - a.h)) if (!this.lay(e)) e.have = 0; cv.width = cv.height = 1; this.held -= n * n * 4; }
+    this.full = this.held * 1.5;
   }
   // The thing itself, then under it an edge that is dark away from the sun, the shade where it touches the ground, and its shadow.
   // o: { line: width of the edge, bare: no shadow, skin: patches of paint, wear: half the length and width that gets weather and light over it, cast: how a slice of its shadow is drawn, body: half the length and width of a box that throws the shadow instead, burnt: 1 soot over it and 2 black ground under it as well, wash: a thin coat of light over it }
@@ -58,39 +73,50 @@ export class SpriteBank {
     if (burnt > 1) { const r = clipW * 0.44, f = g.createRadialGradient(cx, cy, r * 0.2, cx, cy, r); for (const [k, a] of [[0, 0.5], [0.45, 0.4], [0.75, 0.14], [1, 0]]) f.addColorStop(k, `rgba(17,14,11,${a})`); g.fillStyle = f; g.fillRect(x0, y0, clipW, clipW); } g.restore();
   }
   shadow(g, x0, y0, ppm, angle, lift, clipW, aim, draw, sun, wear, body) {
-    const L = this.light, len = lift * L.len, n = Math.ceil(clipW); if (!spare || spare.width < n) spare = makeCanvas(n, n); const t = spare.getContext('2d'), p = new Pen(t), mid = clipW / 2;
+    const L = this.light, len = lift * L.len, n = Math.ceil(clipW);
+    if (g instanceof Ruler) { const [a, b, c, d] = g.box, x = L.x * len * ppm, y = L.y * len * ppm, k = 0.14 * ppm + 1; g.box = [Math.min(a, a + x) - k, Math.min(b, b + y) - k, Math.max(c, c + x) + k, Math.max(d, d + y) + k]; return; }   // as large as he is, from his feet to where his head throws it
+    if (!spare || spare.width < n) spare = makeCanvas(n, n); const t = spare.getContext('2d'), p = new Pen(t), mid = clipW / 2;
     t.clearRect(0, 0, n, n); p.sil = '#0b0e12'; p.shade = p.open = true; const steps = Math.max(1, Math.ceil(len / (wear ? 0.14 : 0.07)));
     for (let i = 0; i <= steps; i += body ? steps : 1) { const u = i / steps; p.grow = i ? 0.01 : 0.07; p.far = i === steps; aim(t, mid, mid, ppm, L.x * len * u, L.y * len * u, () => draw(p, u, sun)); }
     if (body) aim(t, mid, mid, ppm, 0, 0, () => { const [a, b] = body, x = -sun[0] * len, y = -sun[1] * len, u = x < 0 ? -a : a, v = y < 0 ? -b : b; p.grow = 0; p.poly([-u, -v, u, -v, u + x, y - v, u + x, v + y, x - u, v + y, -u, v], INK); });   // what lies between its foot and its top
     g.imageSmoothingEnabled = false; for (const [dx, dy, a] of wear ? (ppm < 16 ? [[0, 0, 0.47]] : [[0, 0, 0.3], [0.06, 0.04, 0.24]]) : [[0, 0, 0.2], [0.05, 0.02, 0.12], [-0.03, 0.05, 0.12]]) { const w = dx && body ? Math.min(n, 2 * Math.ceil((body[0] + len + 0.6) * ppm)) : n, o = (n - w) >> 1; g.globalAlpha = a; g.drawImage(spare, o, o, w, w, x0 + o + Math.round(dx * ppm), y0 + o + Math.round(dy * ppm), w, w); } g.globalAlpha = 1; g.imageSmoothingEnabled = true;   // whole pixels, or it takes four times as long
   }
-  blit(ctx, e, sx, sy, cell, x, y, size, turn) {
-    this.drawn++;
-    if (Math.abs(turn) < 0.012) { ctx.drawImage(e.cv, sx, sy, cell, cell, x - size / 2, y - size / 2, size, size); return; }
-    ctx.save(); ctx.translate(x, y); ctx.rotate(turn); ctx.drawImage(e.cv, sx, sy, cell, cell, -size / 2, -size / 2, size, size); ctx.restore();
+  // Its middle at x, y. k: screen px for a px of the picture.
+  blit(ctx, e, x, y, k, turn) {
+    this.drawn++; const w = e.w * k, h = e.h * k, u = e.dx * k, v = e.dy * k; if (Math.abs(turn) < 0.012) { ctx.drawImage(e.cv, e.x, e.y, e.w, e.h, x + u, y + v, w, h); return; }
+    ctx.save(); ctx.translate(x, y); ctx.rotate(turn); ctx.drawImage(e.cv, e.x, e.y, e.w, e.h, u, v, w, h); ctx.restore();
   }
   // Too many new pictures in this frame: is there one of the same thing in another size? sizes: px a metre. at: its key for a size. cost: a vehicle takes as long as two men
-  other(sizes, at, bit = 0, cost = 1) { if (this.fresh + cost <= this.most) return null; for (const s of sizes) { const e = this.items.get(at(s)); if (e && (!bit || e.have & bit)) { e.used = this.frame; return [e, s]; } } return null; }
+  other(sizes, at, cost = 1) { if (this.fresh + cost <= this.most) return null; for (const s of sizes) { const e = this.items.get(at(s)); if (e && e.have) { e.used = this.frame; this.lent++; return e; } } return null; }
+  has(key) { const e = this.items.get(key); return e && e.have; }
   // x, y in screen px, scale = px per metre to draw at, dpr = device px per screen px. bold: with a firmer edge. bare: without his shadow, as he is drawn once more over crowns, smoke and the night. There ours get a thin pale coat, or they sink into the dark.
   soldier(ctx, x, y, facing, scale, dpr, side, gun, pose, variant = 0, bold = false, bare = false) {
-    const a = ((facing % TAU) + TAU) % TAU, i = Math.round(a / TAU * HEADINGS) % HEADINGS, col = i % COLS, bit = 1 << col, px = scale * dpr, strip = (i / COLS) | 0; let turn = a - i * TAU / HEADINGS; if (turn > Math.PI) turn -= TAU; if (px <= 14) turn = 0;
+    const a = ((facing % TAU) + TAU) % TAU, i = Math.round(a / TAU * HEADINGS) % HEADINGS, px = scale * dpr; let turn = a - i * TAU / HEADINGS; if (turn > Math.PI) turn -= TAU; if (px <= 14) turn = 0;
     // They come in the same order in every frame, so most look as the one with this number did in the last. Then no key is made for him, which took longer than drawing him.
-    const o = this.row[this.nth++] ||= {}; if (o.e && o.e.have & bit && o.px === px && o.pose === pose && o.gun === gun && o.side === side && o.variant === variant && o.bold === bold && o.bare === bare && o.strip === strip) { o.e.used = this.frame; this.blit(ctx, o.e, col * o.cell, 0, o.cell, x, y, o.metres * scale, turn); return; }
-    const up = heightOf(pose), tall = Math.min(up * this.light.len, 1.35) / this.light.len, metres = up > 0.9 ? 3.6 : 3.1, ppm = this.size(px); o.e = null;
-    const look = q => (q < 14 ? plain(side, variant) : variant), at = q => `${side}${look(q)}${gun}${pose}${q}${bold ? 'b' : ''}${bare ? 'n' : ''}|${strip}`, cell = Math.ceil(metres * ppm), kept = this.items.get(at(ppm));
-    if (!kept || !(kept.have & bit)) { const was = this.other(MEN, at, bit); if (was) { const w = Math.ceil(metres * was[1]); this.blit(ctx, was[0], col * w, 0, w, x, y, metres * scale, turn); return; } }
-    const e = this.entry(at(ppm), cell * COLS, cell);
-    if (!(e.have & bit)) {
-      e.have |= bit; this.fresh++; const draw = (p, lx, ly) => figure(p, side, gun, pose, look(ppm), lx, ly, ppm);
-      this.render(e.g, (col + 0.5) * cell, cell / 2, ppm, i * TAU / HEADINGS, tall, draw, cell, { line: bold ? 0.045 : 0.022, bare, wash: bare && side === 'blue' ? 'rgba(226,236,220,0.34)' : null, cast: up > 0.3 ? (p, t) => slice(p, side, gun, pose, look(ppm), t, ppm) : null });
-    }
-    Object.assign(o, { e, px, pose, gun, side, variant, bold, bare, strip, cell, metres }); this.blit(ctx, e, col * cell, 0, cell, x, y, metres * scale, turn);
+    const o = this.row[this.nth++] ||= {}; if (o.e && o.e.have && o.px === px && o.pose === pose && o.gun === gun && o.side === side && o.variant === variant && o.bold === bold && o.bare === bare && o.i === i) { o.e.used = this.frame; this.blit(ctx, o.e, x, y, o.metres * scale / o.e.cell, turn); return; }
+    const up = heightOf(pose), tall = Math.min(up * this.light.len, 1.35) / this.light.len, metres = up > 0.9 ? 3.6 : 3.1, ppm = this.size(px);
+    const look = q => (q < 14 ? plain(side, variant) : variant), at = q => `${side}${look(q)}${gun}${pose}${q}${bold ? 'b' : ''}${bare ? 'n' : ''}|${i}`, key = at(ppm), cell = Math.ceil(metres * ppm), was = this.has(key) ? null : this.other(MEN, at);
+    const e = was || this.entry(key, cell, cell, ({ g }) => {
+      const draw = (p, lx, ly) => figure(p, side, gun, pose, look(ppm), lx, ly, ppm);
+      this.render(g, cell / 2, cell / 2, ppm, i * TAU / HEADINGS, tall, draw, cell, { line: bold ? 0.045 : 0.022, bare, wash: bare && side === 'blue' ? 'rgba(226,236,220,0.34)' : null, cast: up > 0.3 ? (p, t) => slice(p, side, gun, pose, look(ppm), t, ppm) : null });
+    }, 1);
+    if (was) o.e = null; else Object.assign(o, { e, px, pose, gun, side, variant, bold, bare, i, metres }); this.blit(ctx, e, x, y, metres * scale / e.cell, turn);
   }
   part(ctx, x, y, angle, scale, dpr, key, metres, lift, draw, o) {
-    const ppm = this.size(scale * dpr, CARS), a = ((angle % TAU) + TAU) % TAU, i = Math.round(a / TAU * HEADINGS) % HEADINGS, at = q => `${key}${q}|${i}`; let turn = a - i * TAU / HEADINGS; if (turn > Math.PI) turn -= TAU;
-    const was = !this.items.has(at(ppm)) && this.other(CARS, at, 0, 2); if (was) { this.blit(ctx, was[0], 0, 0, was[0].cv.width, x, y, metres * scale, turn); return; }
-    const cell = Math.ceil(metres * ppm), e = this.entry(at(ppm), cell, cell, en => { this.fresh += 2; this.render(en.g, cell / 2, cell / 2, ppm, i * TAU / HEADINGS, lift, (p, lx, ly) => { p.px = ppm; draw(p, lx, ly); }, cell, o && o(ppm < 16)); });
-    this.blit(ctx, e, 0, 0, cell, x, y, metres * scale, turn);
+    const ppm = this.size(scale * dpr, CARS), a = ((angle % TAU) + TAU) % TAU, i = Math.round(a / TAU * HEADINGS) % HEADINGS, at = q => `${key}${q}|${i}`, name = at(ppm); let turn = a - i * TAU / HEADINGS; if (turn > Math.PI) turn -= TAU;
+    const cell = Math.ceil(metres * ppm), e = (!this.has(name) && this.other(CARS, at, 2)) || this.entry(name, cell, cell, ({ g }) => this.render(g, cell / 2, cell / 2, ppm, i * TAU / HEADINGS, lift, (p, lx, ly) => { p.px = ppm; draw(p, lx, ly); }, cell, o && o(ppm < 16)), 2);
+    this.blit(ctx, e, x, y, metres * scale / e.cell, turn);
+  }
+  // Hull and turret turn apart from each other. Where they have to be one picture they are put together on a canvas of their own, and that is kept until one of them turns.
+  // n: px wide, with room to spare. parts: [bank, how it is laid on], the first is the largest. What was made with a picture lent from another size is made again.
+  joined(ctx, x, y, key, n, dpr, parts, draw) {
+    key += `|${n}|${dpr}`; let c = this.sheets.get(key); const half = n / dpr / 2; this.sheets.delete(key);
+    if (!c || c.lent) {
+      if (!c && this.sheets.size >= SHEETS) { const [old] = this.sheets.keys(); c = this.sheets.get(old); this.sheets.delete(old); }
+      const r = new Ruler(n, n), { lent } = this; r.scale(dpr, dpr); draw(parts[0][0], r, half); const [u, v, w, h] = r.whole(); c ||= makeCanvas(w, h); c.width = w; c.height = h; c.at = [u / dpr, v / dpr];
+      const g = c.getContext('2d'); g.translate(-u, -v); g.scale(dpr, dpr); for (const [bank, how] of parts) { g.globalCompositeOperation = how; draw(bank, g, half); } c.lent = this.lent > lent;
+    }
+    this.sheets.set(key, c); ctx.drawImage(c, x - half + c.at[0], y - half + c.at[1], c.width / dpr, c.height / dpr); this.drawn++;
   }
   // Ammunition boxes on the ground, as they come off a truck. n: how many are left of the stack.
   crates(ctx, x, y, angle, scale, dpr, side, n = 6) {
@@ -101,9 +127,8 @@ export class SpriteBank {
   // state: 'ok' | 'immobile' | 'abandoned' | 'destroyed'. variant: any number, it says how the thing is packed and painted.
   vehicle(ctx, x, y, heading, turret, scale, dpr, side, type, state = 'ok', variant = 0, bare = false, whole = false) {
     const s = VEHICLE_SHAPE[type] || VEHICLE_SHAPE.mrap;
-    if (bare && !whole) {                                     // see-through: hull and turret are put together first, or the hull shows through the turret
-      const n = Math.ceil((Math.max(s.half, Math.abs(s.pivot) + s.reach) + 0.5) * scale * dpr) * 2, w = n / dpr; if (!sheet || sheet.width < n) sheet = makeCanvas(n, n); const g = sheet.getContext('2d'); g.clearRect(0, 0, n, n); g.save(); g.scale(dpr, dpr);
-      this.vehicle(g, w / 2, w / 2, heading, turret, scale, dpr, side, type, state, variant, true, true); g.restore(); ctx.drawImage(sheet, 0, 0, n, n, x - w / 2, y - w / 2, w, w); return;
+    if (bare && !whole) {                                     // see-through, or the hull shows through the turret
+      this.joined(ctx, x, y, [type, side, state, variant, heading, turret, scale].join(), Math.ceil((Math.max(s.half, Math.abs(s.pivot) + s.reach) + 0.5) * scale * dpr) * 2, dpr, [[this, 'source-over']], (k, g, m) => k.vehicle(g, m, m, heading, turret, scale, dpr, side, type, state, variant, true, true)); return;
     }
     const t = HULL[type] ? type : 'mrap', gone = state === 'destroyed', c = gone ? PAINT.burnt : PAINT[side], set = variant & 1;
     const o = { st: state, side, set, seed: variant, mud: gone ? ASH : this.mud }, key = `v${t}${side}${state}${t === 'technical' ? variant % CIVIL.length : set}${bare ? 'n' : ''}`, coat = (seed, wear, body) => small => ({ body, line: small && wear[0] < 4 ? 0.055 : 0.02, bare, wear, burnt: gone ? (wear[0] > 4 ? 2 : 1) : 0, skin: skinOf(c, seed + set, 3.6, 1.6, small, wear[0] < 4 ? 0.36 : 0.6) });

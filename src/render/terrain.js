@@ -186,6 +186,7 @@ export class Terrain {
       if (!canSee || canSee(i % map.w + 0.5, ((i / map.w) | 0) + 0.5)) this.early.set(i, map.tiles[i]); else this.hidden.add(i);
     }
     this.clock = Infinity; this.goal = null; this.unlit = new Set(); this.redo = new Set();   // for the replay
+    this.turns = 0; this.drawnMap = null;
     this.map = map; this.w = map.w; this.h = map.h; this.kind = map.kind || spec.kind || 'village';
     this.biome = LAND[map.biome] ? map.biome : LAND[spec.biome] ? spec.biome : 'temperate';
     this.seed = (map.seed || spec.seed || 1) | 0; this.light = daylight(spec.hour === undefined ? 12 : spec.hour);
@@ -196,6 +197,8 @@ export class Terrain {
     this.preview = null; this.base = null; this.top = null; this.lived = false; this.build = this.buildAll();
     this.rough = false; // true once there is a painting of the whole field to show, however coarse
   }
+  // The ground as it is drawn, for who asks about it before a click: what changed where nobody can see it is still the old here. The map itself when that is the same.
+  get ground() { return this.hidden.size || this.map.dirty.length ? Object.assign(this.drawnMap ??= Object.create(this.map), { tiles: this.known || this.first, version: this.turns }) : this.map; }
   dispose() {
     this.disposed = true;
     for (const c of [this.preview, this.base, this.top, this.half, this.quarter, this.topHalf, this.topQuarter,
@@ -1578,7 +1581,7 @@ export class Terrain {
   }
   // One tile becomes another, forwards in the battle or backwards in the replay. Tells refind() what to look at again.
   turn(i, t) {
-    const old = this.known[i], was = this.first[i], b = this.map.building[i]; this.known[i] = t;
+    const old = this.known[i], was = this.first[i], b = this.map.building[i]; this.known[i] = t; this.turns++;
     this.soft[i] = this.soft0[i]; this.hard[i] = this.hard0[i];
     if (b >= 0) { for (const r of this.roofs.values()) if (r.id === b) r.stale = true; }
     else if (t !== was) {

@@ -18,6 +18,9 @@ export function makeCanvas(w, h) {
   return new OffscreenCanvas(w, h);
 }
 
+// A whole circle, added to the path. Safari draws a path that is nothing but one arc without its dashes, so it begins with a point of its own.
+export const ring = (ctx, x, y, r) => { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, Math.PI * 2); };
+
 const hash = (seed, i) => {
   let n = Math.imul(i | 0, 374761393) ^ Math.imul(seed | 0, 668265263);
   n = Math.imul(n ^ (n >>> 13), 1274126177);

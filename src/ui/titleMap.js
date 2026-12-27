@@ -52,7 +52,7 @@ export function titleMap(seed = 7) {
   return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMid slice" aria-hidden="true" focusable="false"><rect width="${W}" height="${H}" fill="#e6dfcc"/>`
     + `<path d="M0 0H330C300 90 210 150 120 170S20 240 0 250zM960 470C860 480 800 560 810 640S860 710 870 720H960z" fill="#c5cda6" opacity=".8"/>`
     + contours(seed)
-    + `<path d="${grid}" stroke="#7d8a8c" stroke-width=".6" opacity=".6" fill="none"/><g font-size="11" fill="#6a7577" font-family="ui-monospace,Menlo,Consolas,monospace">${nums}</g>`
+    + `<path d="${grid}" stroke="#7d8a8c" stroke-width=".6" opacity=".6" fill="none"/><g font-size="11" fill="#6a7577" font-family="Menlo,Consolas,monospace">${nums}</g>`
     + `<path d="${river}" fill="none" stroke="#8fa9b0" stroke-width="13"/><path d="${river}" fill="none" stroke="#b9ccd0" stroke-width="9"/>`
     + `<path d="${road}" fill="none" stroke="#4a4a3f" stroke-width="7"/><path d="${road}" fill="none" stroke="#efe9d8" stroke-width="4.4"/>`
     + town(rng, tx, ty)

@@ -985,7 +985,7 @@ class Site {
       } else g.fillRect(-b.w / 2 - grow, -b.h / 2 - grow, b.w + 2 * grow, b.h + 2 * grow);
       g.restore();
     };
-    g.fillStyle = 'rgba(20,18,12,0.4)';
+    g.fillStyle = 'rgba(20,18,12,0.4)'; g.beginPath(); // Safari carries the last path along with every turn of the paper, and that was all the roads or woods: over a second for one town
     for (const b of shown) {
       for (const k of [1, 2]) box(b, sx * b.floors * 1.55 * k, sy * b.floors * 1.55 * k); if (++n % 90 === 0) yield;
     }

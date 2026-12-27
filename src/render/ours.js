@@ -56,10 +56,10 @@ export class Ours {
     for (const q of b.squads || []) {
       if (q.side !== 'blue' || q.active === false || !v.onScreen(q.x, q.y, 12)) continue; const x = v.X(q.x), y = v.Y(q.y), sel = chosen.has(q.id), hover = view.hoverSquad === q.id, key = q.status && q.status.key;
       if (v.symbols > 0.02) v.unitSymbol(ctx, q, x, y, sel, hover, v.symbols);
-      if (!near) { v.hits.push({ kind: 'squad', id: q.id, x: x - 14, y: y - 10, w: 28, h: 20 }); if (trouble(key)) v.stateMark(ctx, key, x + 18, y - 7, q); if (!hover && !(sel && chosen.size === 1)) continue; }
+      if (!near) { v.hits.push({ kind: 'squad', id: q.id, x: x - 14, y: y - 10, w: 28, h: 20 }); if (trouble(key)) v.stateMark(ctx, key, x + 18, y - 7, q); else if (view.hid?.has(q.id)) this.eye(ctx, x + 12, y - 12, 16, 9); if (!hover && !(sel && chosen.size === 1)) continue; }
       const men = (q.soldierIds || []).map(id => b.soldier(id)).filter(Boolean), loads = loadsOf(q);
       list.push({ q, sel, hover, all: loads !== null ? 6 : men.length, up: loads !== null ? loads : men.filter(m => !['dead', 'down', 'gone'].includes(m.state)).length, loads: loads !== null, mark: trouble(key) || (runsDry(q) ? 'dry' : null),
-        r: near ? this.spot(q, men) : { x0: x - 12, y0: y - 10, x1: x + 12, y1: y + 10, x, y }, full: hover || (sel && chosen.size === 1) });
+        r: near ? this.spot(q, men) : { x0: x - 12, y0: y - 10, x1: x + 12, y1: y + 10, x, y }, full: hover || (sel && chosen.size === 1), hid: view.hid?.has(q.id) });
     }
     this.plates(ctx, list);
   }
@@ -110,7 +110,7 @@ export class Ours {
       this.home(c, 'p' + first, w, h); let l = Math.round(cx - w / 2); const t = Math.round(cy - h / 2); for (const o of c.of) { const cw = c.cell(o), [mx, my] = v.glide(o.q.id, l + cw / 2, t + h / 2); cells.push({ o, l: mx - cw / 2, t: my - h / 2, w: cw, one: c.of.length < 2, sign: c.of.length <= SIGNS }); l += cw; }
     }
     ctx.save(); ctx.textBaseline = 'middle'; ctx.lineJoin = 'round'; cells.sort((p, q) => p.o.sel - q.o.sel || p.o.hover - q.o.hover);
-    for (const c of cells) { v.hits.push({ kind: 'squad', id: c.o.q.id, x: c.l, y: c.t, w: c.w, h }); if (!(c.o.full && c.one)) this.plate(ctx, c.o, c.l, c.t, c.w / k, c); }
+    for (const c of cells) v.hits.push({ kind: 'squad', id: c.o.q.id, x: c.l, y: c.t, w: c.w, h }); for (const c of cells) if (!(c.o.full && c.one)) this.plate(ctx, c.o, c.l, c.t, c.w / k, c);
     for (const c of cells) if (c.o.full) this.named(ctx, c);
     ctx.restore();
   }
@@ -135,8 +135,11 @@ export class Ours {
     // What is wrong with them hangs on the side, so the plate stays where it is.
     if (o.mark && (one || name)) { ctx.globalAlpha = v.base * 0.9; ctx.fillStyle = DARK; ctx.beginPath(); ctx.roundRect(w + (sel || hover ? 2 : 1), 0, 16, H, 2); ctx.fill(); ctx.globalAlpha = v.base; const mx = w + 9; if (o.mark === 'dry') v.cartridge(ctx, mx, H / 2); else v.stateMark(ctx, o.mark, mx, H / 2, q); }
     else if (o.mark === 'dry') v.cartridge(ctx, w - 4, H / 2 - 1);
+    if (o.hid && !o.mark) { const next = p => p.id !== q.id && p.x < x + (w + 18) * k && p.x + p.w > x + w * k && p.y < y + H * k && p.y + p.h > y; if ((one || name) && !v.hits.some(next)) this.eye(ctx, w + (sel || hover ? 2 : 1), 0, 16, H); else this.eye(ctx, w / 2 - 8, -6, 16, 9); }
     ctx.globalAlpha = v.base; ctx.restore();
   }
+  // They are hidden, and nothing is wrong: a crossed-out eye where trouble hangs, and on a shared plate, or where a neighbour is in the way, on its upper edge.
+  eye(ctx, x, y, w, h) { const v = this.view; ctx.globalAlpha = v.base * 0.8; ctx.fillStyle = DARK; ctx.beginPath(); ctx.roundRect(x, y, w, h, 2); ctx.fill(); ctx.globalAlpha = v.base * 0.92; v.posts.sign(ctx, 'hides', x + w / 2, y + h / 2, h > 9 ? 12 : 10); }
   // White on the colour, with a hair of dark behind it, because some of these colours are light.
   write(g, q, text, w, sign, base, font = `600 13px ${CAPS}`) {
     g.font = font; g.textBaseline = 'middle'; g.lineJoin = 'round'; g.textAlign = sign ? 'left' : 'center'; const x = sign ? 21 : w / 2, y = H / 2 + 0.8;
@@ -156,6 +159,6 @@ export class Ours {
     // the reason, always: the player should be angry at the machine gun, not at the game
     ctx.font = `500 12px ${TEXT}`; const dw = ctx.measureText(st.text).width + 14, dx = clamp(cx - dw / 2, 4, Math.max(4, v.w - dw - 4)), up = y - 22, dn = y + h + (cy < o.r.y ? TIP + 4 : 4);
     const lies = t => v.placed.reduce((n, [a, e, p, u]) => n + Math.max(0, Math.min(dx + dw, a + p) - Math.max(dx, a)) * Math.max(0, Math.min(t + 18, e + u) - Math.max(t, e)), 0), dy = up > 4 && lies(up) + (cy <= o.r.y ? 0 : 60) <= lies(dn) + (cy <= o.r.y ? 60 : 0) ? up : dn;
-    ctx.globalAlpha = v.base * 0.9; ctx.fillStyle = '#262a23'; ctx.beginPath(); ctx.roundRect(dx, dy, dw, 18, 2); ctx.fill(); ctx.globalAlpha = v.base; ctx.fillStyle = o.mark ? { '#d8452e': '#f08a76', '#4d8fd6': '#a9cdf0' }[MARK[o.mark]] || '#efc274' : '#c9c9ba'; ctx.textAlign = 'left'; ctx.fillText(st.text, dx + 7, dy + 9.5); v.placed.push([dx, dy, dw, 18]);
+    ctx.globalAlpha = v.base * 0.9; ctx.fillStyle = '#262a23'; ctx.beginPath(); ctx.roundRect(dx, dy, dw, 18, 2); ctx.fill(); ctx.globalAlpha = v.base; ctx.fillStyle = o.mark ? { '#d8452e': '#f08a76', '#4d8fd6': '#a9cdf0' }[MARK[o.mark]] || '#efc274' : '#c9c9ba'; ctx.textAlign = 'left'; ctx.fillText(st.text, dx + 7, dy + 9.5); v.placed.push([dx, dy, dw, 18]); v.hits.push({ x: dx, y: dy, w: dw, h: 18 });
   }
 }

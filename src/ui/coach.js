@@ -25,7 +25,7 @@ const BATTLE = [
   { title: 'Your squads', text: 'Every tile on the left is a squad: click one, or press its number.', done: s => s.view.selected.size > 0 || s.battle.phase !== 'deploy', next: 'Next',
     many: { title: 'Your squads', text: 'Click the coloured head of a task force on the left, or press its number, to select all of it.' } },
   // Dug-in squads start with a defend order, so only the log can tell whether the player gave one himself.
-  { title: 'Give an order', text: 'Select a squad and right click the ground: it walks there and takes cover by itself.', done: s => s.battle.phase === 'live' && mine(s.battle.log, c => c.type === 'order'), next: 'Skip',
+  { title: 'Give an order', text: 'Select a squad and right click the ground. Shields stop bullets, a crossed-out eye only hides.', done: s => s.battle.phase === 'live' && mine(s.battle.log, c => c.type === 'order'), next: 'Skip',
     deploy: { title: 'Place your squads', text: 'Right click inside your zone to place the selected squad.' } },
   { title: 'Pale figures', text: 'They show where an enemy was last seen and can be wrong: right click one to fire on it.', done: s => mine(s.battle.log, c => c.type === 'order' && c.order === 'fire'), next: 'Next' },
   { title: 'Taking a place', text: 'You need twice as many men inside as they have, and men with their heads down do not count.', done: () => false, next: 'Next' },

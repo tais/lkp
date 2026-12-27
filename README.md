@@ -4,6 +4,7 @@ A modern take on Close Combat, played in the browser. One camera zooms from a ma
 street, and battles keep running while you look elsewhere.
 
 **[Play it in your browser](https://tais.github.io/lkp/)**, on a computer with a mouse. Nothing to install, and your campaign is saved in your own browser.
+It needs Safari 16, Chrome or Edge 105, Firefox 121, or newer. Safari throws away what a site has saved when you do not open it during seven days of browsing.
 
 **You never see what is true, only what your soldiers believe.** Enemies in sight have a thin red line round them. Pale figures
 show where somebody was last seen, and that report can be old, or wrong. After each battle a replay shows what was really there.
@@ -19,6 +20,7 @@ show where somebody was last seen, and that report can be old, or wrong. After e
 
 - **One zoom** from 26 towns down to one room with the roof off, without loading.
 - **Every soldier counts.** Morale, suppression, experience, ammunition, cover, floors and lines of sight, for up to 20 squads a side.
+- **Ground you can read.** Before you give an order, an eye and a shield at the mouse show how well your men would be hidden and protected there.
 - **Reports, not facts.** Your men misjudge numbers, mistake a rifle team for a sniper and lose sight of people. So does the enemy.
 - **Many kinds of units.** Rifle, assault, machine gun, missile, sniper, mortar, engineer and drone teams, tanks, infantry fighting vehicles, air defence tanks, howitzers, rocket batteries and attack helicopters.
 - **A lieutenant** who fights the battles you do not want to fight yourself, or leads one task force while you lead the other.

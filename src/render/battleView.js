@@ -13,7 +13,7 @@ import { SUPPORT } from '../data/units.js';
 import { WEAPONS } from '../data/weapons.js';
 import { T } from '../data/tiles.js';
 import { pencilLine, pencilCircle, pencilText, seedOf, wobbleAt, RED_PENCIL, BLUE_PENCIL,
-  HAND_FONT } from './pencil.js';
+  HAND_FONT, ring } from './pencil.js';
 import { SpriteBank, SYMBOLS, strokeSymbol, strikeOut, symbolFor, poseOf, gunOf, variantOf, VEHICLE_SHAPE } from './sprites.js';
 import { Terrain, keepOpening, daylight, battleHour } from './terrain.js';
 import { drawReplayShots, drawReplayBlasts, drawReplayFires, warmEffects, marksOf, bloodOf } from './effects.js';
@@ -24,6 +24,7 @@ import { Supplies } from './supplies.js';
 import { Foes } from './foes.js';
 import { Ours, MARK } from './ours.js';
 import { Routes } from './routes.js';
+import { Posts } from './posts.js';
 import { near as GRAB } from './lastseen.js';
 
 const CAPS = '"DIN Condensed", "Avenir Next Condensed", "Arial Narrow", sans-serif', TEXT = '"Avenir Next", "Segoe UI", system-ui, sans-serif';
@@ -68,9 +69,10 @@ export class BattleView {
     this.replaying = false; this.widths = new Map(); this.sights = new Map(); this.sky = null;
     // The ground as the battle began. This view may be opened much later, and the countryside around it is painted from it too.
     if (battle.map) keepOpening(battle.map);
-    this.stores = new Supplies(battle); this.crowd = false; this.ours = new Ours(this); this.routes = new Routes(this);
+    this.stores = new Supplies(battle); this.crowd = false; this.ours = new Ours(this); this.routes = new Routes(this); this.posts = new Posts(this);
     this.dug = battle.map ? new FieldWorks(battle) : null; this.skies = null; this.colors = new Map(); this.foes = new Foes(this);
   }
+  get asDrawn() { return this.terrain && this.terrain.ground; } // the field as our side knows it
   get stack() { return this.ours.stack; }                     // the plates of our squads, each with the squads that share it
   get works() { return this.dug ? this.dug.list : []; }
   // Arrows at the edge of the screen for enemies who just came in sight where the player is not looking: see docs/CONTRACT.md.
@@ -231,13 +233,13 @@ export class BattleView {
     ctx.save(); ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
     for (const { a, m } of this.skies.list) {
       if (a.kind !== 'gunship' || a.state === 'falling' || !this.onScreen(m.x, m.y, 2)) continue; const own = a.side === 'blue', x = this.X(m.x), y = this.Y(m.y), s = Skies.scale(this.xf.scale, m.z), hurt = a.hp < BADLY_HIT, left = a.state === 'on' && a.until ? Math.max(0, Math.ceil(a.until - now)) : 0;
-      if (own && a.state === 'on') { ctx.globalAlpha = this.base * 0.45; ctx.strokeStyle = LIGHT; ctx.lineWidth = 1.2; ctx.setLineDash([4, 8]); ctx.beginPath(); ctx.arc(this.X(a.tx), this.Y(a.ty), reach('gunship') * this.xf.scale, 0, TAU); ctx.stroke(); ctx.setLineDash([]); }
+      if (own && a.state === 'on') { ctx.globalAlpha = this.base * 0.45; ctx.strokeStyle = LIGHT; ctx.lineWidth = 1.2; ctx.setLineDash([4, 8]); ctx.beginPath(); ring(ctx, this.X(a.tx), this.Y(a.ty), reach('gunship') * this.xf.scale); ctx.stroke(); ctx.setLineDash([]); }
       if (this.symbols > 0.5) { // from far up only the sign, like the squads
         ctx.globalAlpha = this.base; ctx.fillStyle = own ? '#3f79b8' : '#b83a26'; ctx.strokeStyle = hurt ? AMBER : INK; ctx.lineWidth = hurt ? 2 : 1.2; ctx.beginPath(); ctx.roundRect(x - 11, y - 7.5, 22, 15, 7); ctx.fill(); ctx.stroke(); ctx.save(); ctx.clip(); ctx.strokeStyle = LIGHT; ctx.lineWidth = 1.3; strokeSymbol(ctx, 'gunship', x, y, 9.5); ctx.restore(); continue;
       }
       ctx.font = `600 12px ${CAPS}`; const text = `${own ? 'HELICOPTER' : 'ENEMY HELICOPTER'}${hurt ? ', HIT' : left && own ? ` ${left} S` : ''}`, w = ctx.measureText(text).width + 32, h = 17, px = Math.round(clamp(x - w / 2, 4, Math.max(4, this.w - w - 4))), py = Math.round(clamp(y + Math.max(20, ROTOR * s * 0.92) + 4, 4, this.h - h - 4));
       ctx.globalAlpha = this.base * 0.8; ctx.fillStyle = INK; ctx.beginPath(); ctx.roundRect(px, py, w, h, 2); ctx.fill(); ctx.globalAlpha = this.base; ctx.fillStyle = SIDE[a.side]; ctx.fillRect(px, py, 4, h);
-      ctx.strokeStyle = '#a3a694'; ctx.lineWidth = 1; strokeSymbol(ctx, 'gunship', px + 14, py + h / 2, 5.4); ctx.fillStyle = hurt ? '#efc274' : LIGHT; ctx.fillText(text, px + 24, py + h / 2 + 0.5); this.placed.push([px, py, w, h]);
+      ctx.strokeStyle = '#a3a694'; ctx.lineWidth = 1; strokeSymbol(ctx, 'gunship', px + 14, py + h / 2, 5.4); ctx.fillStyle = hurt ? '#efc274' : LIGHT; ctx.fillText(text, px + 24, py + h / 2 + 0.5); this.placed.push([px, py, w, h]); this.hits.push({ x: px, y: py, w, h });
     }
     ctx.restore();
   }
@@ -388,7 +390,7 @@ export class BattleView {
       if (x + r < -60 || x - r > this.w + 60 || y + r < -60 || y - r > this.h + 60) continue;
       ctx.globalAlpha = this.base * 0.4; ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke();
       ctx.globalAlpha = this.base * 0.75; ctx.strokeStyle = PAPER; ctx.lineWidth = 1.2; ctx.setLineDash([7, 5]); ctx.beginPath();
-      ctx.arc(x, y, r, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+      ring(ctx, x, y, r); ctx.stroke(); ctx.setLineDash([]);
       const moving = !owners && Math.abs(p) < 0.995;
       if (moving && Math.abs(p) > 0.01) {
         ctx.globalAlpha = this.base * 0.95; ctx.strokeStyle = p > 0 ? SIDE.blue : SIDE.red; ctx.lineWidth = 3.4; ctx.beginPath();
@@ -438,7 +440,7 @@ export class BattleView {
   // What a click would do now: the call on the guns here, the order in hand in routes.js.
   armed(ctx, view) {
     if (!view.mouse) return;
-    const b = this.battle, s = this.xf.scale, { sx, sy } = view.mouse; if (!view.armedSupport) { this.routes.hand(ctx, view, (sx - this.xf.ox) / s, (sy - this.xf.oy) / s); return; }
+    const b = this.battle, s = this.xf.scale, { sx, sy } = view.mouse; if (!view.armedSupport) { this.routes.hand(ctx, view, (sx - this.xf.ox) / s, (sy - this.xf.oy) / s); this.posts.draw(ctx); this.posts.note(ctx, view); return; }
     const all = view.armedAll && b.battery ? b.battery('blue', view.armedSupport).ready : 1, r = spanOf(view.armedSupport, Math.max(1, all)) * s, risk = FLIES.has(view.armedSupport) && b.airThreat && b.airThreat('blue');
     pencilCircle(ctx, sx, sy, Math.max(r, 8), { color: BLUE_PENCIL, width: 2.4, seed: 71, halo: HALO, fill: true, fillAlpha: 0.12 });
     this.cross(ctx, sx, sy, 7, BLUE_PENCIL, 72);
@@ -565,7 +567,7 @@ export class BattleView {
       const x = this.X(m.x), y = this.Y(m.y);
       if (own && d.r) {
         ctx.save(); ctx.globalAlpha = this.base * 0.3; ctx.strokeStyle = LIGHT; ctx.lineWidth = 1; ctx.setLineDash([3, 7]); ctx.beginPath();
-        ctx.arc(x, y, d.r * this.xf.scale, 0, TAU); ctx.stroke(); ctx.restore();
+        ring(ctx, x, y, d.r * this.xf.scale); ctx.stroke(); ctx.restore();
       }
       ctx.globalAlpha = this.base; this.bank.drone(ctx, x, y, this.xf.scale, d.side, this.time);
     }
@@ -689,7 +691,7 @@ export class BattleView {
     drawUpstairs(ctx, xf, this.men); ctx.globalAlpha = this.base;
     this.contacts(ctx, mine.contacts || [], view, b.time || 0, dt); if (this.symbols < 0.5) this.foes.front(ctx); this.foes.plates(ctx, view); ctx.globalAlpha = this.base; if (fx) this.incoming(ctx, fx.warnings || []); this.drones(ctx);
     ctx.globalAlpha = this.base; if (fly) this.pilots(ctx, now); ctx.globalAlpha = this.base; if (this.symbols < 0.5) this.stores.draw(ctx, this); ctx.globalAlpha = this.base; this.ours.labels(ctx, view); if (this.works.length) { ctx.globalAlpha = this.base; this.dug.names(ctx, this, view); }
-    ctx.globalAlpha = this.base; this.foes.edges(ctx, this.covers); this.armed(ctx, view);
+    ctx.globalAlpha = this.base; this.foes.edges(ctx, this.covers); this.posts.step(view.posts || null, dt); this.armed(ctx, view);
     if (b.phase === 'deploy' && this.zoneAt)
       for (const z of this.zoneNames) pencilText(ctx, z.text, z.x, z.y, { color: '#a9cdf0', size: 18, align: 'center', seed: 4, halo: 'rgba(24,26,20,0.75)', alpha: z.on ? 1 : 0.6 });
     if (view.drag) {
@@ -759,6 +761,7 @@ export class BattleView {
   // mx, my: the mouse in screen pixels, like the other views. Uses the transform of the last frame.
   // An enemy in sight that nobody has reported yet comes back as { kind: 'contact', id: null }: fire at that spot. With `at` the mouse is on his plate and not on him: fire there.
   // The cross of planned opening fire is { kind: 'plan', id: its place in the list }.
+  onPlate(mx, my) { return this.hits.some(h => h.kind === 'squad' && mx >= h.x && mx <= h.x + h.w && my >= h.y && my <= h.y + h.h); }
   pick(mx, my) {
     if (!this.xf || this.disposed) return null; const edge = this.foes.edgeAt(mx, my); if (edge) return { kind: 'edge', id: edge.id, x: edge.x, y: edge.y }; const plan = this.hits.find(h => h.kind === 'plan' && mx >= h.x && mx <= h.x + h.w && my >= h.y && my <= h.y + h.h); if (plan) return { kind: 'plan', id: plan.id };
     const b = this.battle, s = this.xf.scale, x = (mx - this.xf.ox) / s, y = (my - this.xf.oy) / s;

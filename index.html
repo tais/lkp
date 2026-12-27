@@ -29,6 +29,16 @@
   <canvas id="view" tabindex="-1" aria-label="Map and battlefield"></canvas>
   <div id="ui"></div>
   <noscript>This game needs JavaScript.</noscript>
+  <p id="stuck" hidden></p>
+  <script>
+    // An old browser, or a file that did not arrive, would leave a black page without a word. In plain old JavaScript, so that an old browser can say it.
+    (function () {
+      var able = false; try { able = !!(CanvasRenderingContext2D.prototype.roundRect && [].findLast && Object.hasOwn && CSS.supports('selector(:has(a))')); } catch (e) { /* older than that */ }
+      function say(text) { var p = document.getElementById('stuck'); p.textContent = text; p.hidden = false; }
+      if (!able) say('This browser is too old for the game. It needs Safari 16, Chrome or Edge 105, Firefox 121, or newer.');
+      else addEventListener('load', function () { if (!window.game) say('The game did not load. Check your connection and reload the page.'); });
+    })();
+  </script>
   <script type="module" src="src/main.js"></script>
 </body>
 </html>

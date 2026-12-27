@@ -3,15 +3,18 @@ import { hurt } from './combat.js';
 import { losTo, stairs, stopTo, upOf } from './height.js';
 import { clamp, hyp, dist, dist2, angleTo, angleDiff, turnToward } from '../core/math.js';
 import { T, TILES } from '../data/tiles.js';
-import { findPath, nearestOpen, findCover, reachable } from './path.js';
+import { findPath, nearestOpen, findCover, reachable, wayOut, FAR } from './path.js';
 import { noteSound } from './intel.js';
-import { onField, placeName, fireText } from './morale.js';
+import { onField, placeName, fireText, SHOT_AT } from './morale.js';
+import { pathEnd, grows, thicket } from './path.js';
 
 const RUN = 2.05, CRAWL = 0.3, BOUND = 1.55;      // multiples of the walking speed
 const BOUND_TIME = 4;                             // seconds one half of a team moves while the other half shoots
 const PLANS_PER_TICK = 2, PATHS_PER_TICK = 6, COVER_PER_TICK = 3; // keeps a tick short when everybody wants something
 const HOUSE = 10;                                 // a team in a house uses the windows this far from the spot it was sent to
 const LOOK = 10;                                  // seconds a squad keeps watching where the enemy went out of sight, before it turns back
+const DEEP = 10, APART = 4, CROWDED = 0.2;         // metres a team spreads out in brush it was sent into, and how its men keep off each other in there
+const SHOT_FOR = 4;                               // seconds after the last round that was more than a stray one
 const ASIDE = 9;                                  // cover this close to a man's own spot is as good as the spot
 export const EDGE_ANGLE = { west: 0, east: Math.PI, north: Math.PI / 2, south: -Math.PI / 2 }; // looking into the map
 
@@ -57,23 +60,35 @@ export const facingOf = sq => (Number.isFinite(sq.order.facing) && !sq.threat.re
 
 export const inZone = (z, p) => p.x >= z.x && p.y >= z.y && p.x <= z.x + z.w && p.y <= z.y + z.h;
 
+// Who is where, as far as one side knows: null for an enemy it does not see. Whoever chooses a place with these eyes cannot give him away.
+export class Eyes {
+  constructor(b, side) { this.side = side; this.seen = b.visible[side]; }
+  at(s) { return s.side === this.side ? s.goal || s : !this.seen.has(s.id) ? null : s.goal && !s.path && dist(s.x, s.y, s.goal.x, s.goal.y) < 1 ? s.goal : s; }
+  hull(v) { return v.side === this.side || this.seen.has(v.id) ? v : null; }
+}
+
 // n different places around x,y, the best cover first. Always returns n spots as long as there is ground to stand on.
-// zone: nobody stands outside it.
-export function pickSpots(b, sq, x, y, n, { radius = 7, threat = null, conceal = false, zone = null } = {}) {
+// zone: nobody stands outside it. thick: fill the brush, wood, field or hedge at x,y first. eyes: for the orders of a person, and for who asks beforehand
+// (foresight.js). Without them nobody is put on top of an enemy, seen or not.
+export function pickSpots(b, sq, x, y, n, { radius = 7, threat = null, conceal = false, zone = null, thick = false, eyes = null } = {}) {
   const map = b.map, taken = [], out = [], home = map.buildingAt(x, y); if (home >= 0) radius = Math.max(radius, HOUSE);
   const keep = radius + 5;
   const edge = zone && (x - keep < zone.x || y - keep < zone.y || x + keep > zone.x + zone.w || y + keep > zone.y + zone.h);
   for (const s of b.soldiers) {
     if (s.crew || (sq && s.squadId === sq.id) || !onField(s)) continue;
-    const g = s.goal || s; if (Math.abs(g.x - x) < keep && Math.abs(g.y - y) < keep) taken.push({ x: g.x, y: g.y });
+    const g = eyes ? eyes.at(s) : s.goal || s; if (g && Math.abs(g.x - x) < keep && Math.abs(g.y - y) < keep) taken.push({ x: g.x, y: g.y });
   }
   const free = (px, py, gap) => {
     if (edge && !inZone(zone, { x: px, y: py })) return false;
     for (const o of out) if (dist2(o.x, o.y, px, py) < gap * gap) return false;
     for (const o of taken) if (dist2(o.x, o.y, px, py) < gap * gap) return false;
-    return !vehicleAt(b, px, py, 0.5);
+    return !vehicleAt(b, px, py, 0.5, null, eyes);
   };
+  // Into the brush, behind something hard where there is that. Only who finds no room in there looks around it.
+  if (thick) for (const c of findCover(map, x, y, { radius: Math.max(radius, DEEP), threat, count: edge ? n * 4 : n + 4, taken, only: thicket(map, x, y, DEEP + 3), apart: APART, crowd: CROWDED })) if (out.length < n && free(c.x, c.y, 1)) out.push({ x: c.x, y: c.y, score: c.score });
+  if (out.length >= n) return out;
   // Sent to a house, they go into the house: windows and doors that look at the enemy first, then the other rooms.
+  if (out.length) taken.push(...out);
   let list = findCover(map, x, y, home >= 0 ? { radius, threat, count: edge ? n * 4 : n + 4, taken, home } : { radius, threat, count: conceal ? n * 3 : edge ? n * 4 : n + 2, taken }) || [];
   if (conceal && home < 0) list = list.map(c => ({ ...c, score: c.score + map.def(c.x, c.y).conceal * 1.1 + (map.buildingAt(c.x, c.y) >= 0 ? 0.35 : 0) })).sort((p, q) => q.score - p.score);
   for (const c of list) if (out.length < n && map.walkable(c.x, c.y) && free(c.x, c.y, 1)) out.push({ x: c.x, y: c.y, score: c.score });
@@ -101,12 +116,13 @@ function leeWall(b, home, x, y, n, threat, free, out) {
   for (const c of list) if (out.length < n && free(c.x, c.y, 1.4)) out.push({ x: c.x, y: c.y, score: 0 });
 }
 
-export function vehicleAt(b, x, y, pad = 0, except = null) {
+export function vehicleAt(b, x, y, pad = 0, except = null, eyes = null) {
   for (const v of b.vehicles) {
     if (v === except || v.gone || v.state === 'destroyed') continue;
-    const D = b.squad(v.squadId).def.vehicle, dx = x - v.x, dy = y - v.y;
+    const at = eyes ? eyes.hull(v) : v; if (!at) continue;
+    const D = b.squad(v.squadId).def.vehicle, dx = x - at.x, dy = y - at.y;
     if (Math.abs(dx) + Math.abs(dy) > D.len + D.wid + pad * 2) continue;
-    const c = Math.cos(v.heading), s = Math.sin(v.heading);
+    const c = Math.cos(at.heading), s = Math.sin(at.heading);
     if (Math.abs(dx * c + dy * s) < D.len / 2 + pad && Math.abs(-dx * s + dy * c) < D.wid / 2 + pad) return v;
   }
   return null;
@@ -144,8 +160,7 @@ function planTeam(b, sq, o, men) {
   sq.route = null;
 
   // Jobs that are not "walk to that spot".
-  const wall = map.inside(o.x, o.y) && map.tile(o.x, o.y) === T.WALL && men.some(s => s.charges > 0);
-  if (wall && (o.type === 'move' || o.type === 'fire' || o.type === 'fast')) return planBreach(b, sq, o, men, from);
+  if (breaches(map, o, men)) return planBreach(b, sq, o, men, from);
   const mortar = men.some(s => s.weapon.key === 'mortar');
   if ((o.type === 'fire' || o.type === 'smoke') && mortar) { stay(b, sq, men); return true; }
   if (o.type === 'fire' && sq.def.drone) { stay(b, sq, men); return true; }
@@ -157,8 +172,7 @@ function planTeam(b, sq, o, men) {
     const way = findPath(map, from.x, from.y, gx, gy, { mode: 'inf' }) || [];
     const stop = cutWithin(from, way, gx, gy, 29).pop(); gx = stop.x; gy = stop.y;
   }
-  const goal = o.type === 'retreat' ? { x: gx, y: gy } : nearestOpen(map, gx, gy, 'inf', 14) || { x: from.x, y: from.y };
-  const near = dist(from.x, from.y, goal.x, goal.y) < 1.5;
+  const { goal, near } = goalOf(map, from, gx, gy, o.type === 'retreat');
   const route = near ? [{ x: from.x, y: from.y }] : findPath(map, from.x, from.y, goal.x, goal.y, { mode: 'inf', avoid: costOfFear(b, sq, o) });
   if (!route || !route.length) {
     b.radio(sq, 'noway', [`we cannot find a way to ${placeName(b, o.x, o.y)}`, `no way through to ${placeName(b, o.x, o.y)}`], 'warn', { x: o.x, y: o.y, every: 8, force: true });
@@ -166,7 +180,7 @@ function planTeam(b, sq, o, men) {
   }
   const end = route[route.length - 1];
   if (dist(end.x, end.y, goal.x, goal.y) > 7) {
-    b.radio(sq, 'noway', [`we cannot reach ${placeName(b, o.x, o.y)}, going as far as we can`], 'warn', { x: o.x, y: o.y, every: 12, force: true });
+    b.radio(sq, 'noway', [`we cannot reach ${placeName(b, o.x, o.y)}, going as far as we can`], 'warn', { x: o.x, y: o.y, every: o.type === 'retreat' ? 40 : 12, force: true });
   }
   o.path = route.map(p => ({ x: p.x, y: p.y })); sq.route = legs(from, route);
 
@@ -174,11 +188,31 @@ function planTeam(b, sq, o, men) {
     men.forEach((s, i) => { s.goal = { x: end.x, y: end.y }; s.slot = i; s.path = buildRoute(b, s, sq.route, end, (i % 2 ? 1 : -1) * (0.7 + i * 0.6)); s.pi = 0; });
     return true;
   }
+  const { threat, thick, spots } = postsFor(b, sq, o, goal, end, men.length, byHand(o) ? new Eyes(b, sq.side) : null);
+  sq.threat = threat; if (thick) sq.lair = true;
+  assignSpots(b, sq, men, sq.route, spots, end);
+  return true;
+}
+
+function goalOf(map, from, x, y, exact = false) {
+  const goal = exact ? { x, y } : nearestOpen(map, x, y, 'inf', 14) || { x: from.x, y: from.y }; return { goal, near: dist(from.x, from.y, goal.x, goal.y) < 1.5 };
+}
+// Where the men will stand at the end of their way, and where they expect the enemy from there. The order and the picture beforehand both ask it here.
+// A person who points at brush means the brush, on Move, Fast, Sneak and Ambush. Defend looks for something hard, and so do the lieutenant and the enemy.
+const INTO = new Set(['move', 'fast', 'sneak', 'ambush']);
+export const byHand = o => !!o.by && o.by !== 'ai';
+function postsFor(b, sq, o, goal, end, n, eyes = null) {
+  const at = dist(end.x, end.y, goal.x, goal.y) < 1.5 ? goal : end, thick = byHand(o) && INTO.has(o.type) && grows(b.map, o.x, o.y) && grows(b.map, at.x, at.y), { x, y } = thick ? at : end;
   const threat = o.facing !== undefined && o.facing !== null
     ? { x: end.x + Math.cos(o.facing) * 60, y: end.y + Math.sin(o.facing) * 60 } : threatFor(b, sq, end.x, end.y);
-  sq.threat = threat;
-  assignSpots(b, sq, men, sq.route, pickSpots(b, sq, end.x, end.y, men.length, { radius: RADIUS[o.type] || 6, threat, conceal: o.type === 'ambush' }), end);
-  return true;
+  return { threat, thick, spots: pickSpots(b, sq, x, y, n, { radius: RADIUS[o.type] || 6, threat, conceal: o.type === 'ambush', thick, eyes }) };
+}
+const breaches = (map, o, men) => map.inside(o.x, o.y) && map.tile(o.x, o.y) === T.WALL && (o.type === 'move' || o.type === 'fire' || o.type === 'fast') && men.some(s => s.charges > 0);
+// The same for an order nobody has given yet, without changing anything. null: no places.
+export function wouldStand(b, sq, o, from, eyes) {
+  const men = menOf(b, sq), map = b.map; if (!men.length || men[0].crew || !(INTO.has(o.type) || o.type === 'defend' || o.type === 'hold') || breaches(map, o, men)) return null;
+  const lead = b.soldier(sq.leaderId), at = from || (lead && onField(lead) ? lead : men[0]), { goal, near } = goalOf(map, at, o.x, o.y), end = near ? { x: at.x, y: at.y } : pathEnd(map, at.x, at.y, goal.x, goal.y);
+  return end && { ...postsFor(b, sq, o, goal, end, men.length, eyes), end, far: dist(end.x, end.y, goal.x, goal.y) > 7 };
 }
 
 // Long straight stretches get points in between, otherwise the wedge closes up into a single line.
@@ -219,6 +253,11 @@ function buildRoute(b, s, route, spot, lat) {
   const go = (x, y) => { out.push({ x, y }); px = x; py = y; };
   const local = (x, y) => { const p = findPath(map, px, py, x, y, { mode: 'inf', maxNodes: 4000 }); if (p) for (const w of p) go(w.x, w.y); };
   let from = 0;
+  const team = b.squad(s.squadId), lead = b.soldier(team.leaderId), wary = team.order.type === 'retreat' || team.order.type === 'sneak'; // their way goes round an enemy, or from bush to bush, and is longer for it
+  if (lead && lead !== s && !wary && dist(s.x, s.y, lead.x, lead.y) > 3) { // he is far ahead of the others, or off to the side: he does not go back to them first
+    const long = l => l.reduce((n, w, k) => n + (k ? dist(l[k - 1].x, l[k - 1].y, w.x, w.y) : 0), 0), c = long([{ x: px, y: py }, ...route, spot]), better = a => a < c * 0.75 && c - a > 7;
+    const own = better(dist(px, py, spot.x, spot.y)) && findPath(map, px, py, spot.x, spot.y, { mode: 'inf' }); if (own && own.length && better(long([{ x: px, y: py }, ...own]))) return own; // only asked for when it can be shorter
+  }
   for (let k = Math.min(route.length - 1, 1); k > 0; k--) if (clearWalk(map, px, py, route[k].x, route[k].y)) { from = k; break; }
   for (let k = from; k < route.length - 1; k++) {
     const w = route[k], n = route[k + 1], p = k > 0 ? route[k - 1] : s, d = dist(p.x, p.y, n.x, n.y) || 1;
@@ -341,7 +380,7 @@ function planBreach(b, sq, o, men, from) {
 
 function planVehicle(b, sq, o, v) {
   const map = b.map, D = sq.def.vehicle;
-  v.path = null; v.pi = 0; v.unstick = null; v.stuck = 0; v.stuckN = 0; v.final = null; v.advance = null;
+  v.path = null; v.pi = 0; v.unstick = null; v.stuck = 0; v.stuckN = 0; v.final = null; v.advance = null; v.give = v.lets = null; v.beside = false; v.waited = 0;
   if (v.state === 'immobile') {
     if (o.type === 'move' || o.type === 'fast' || o.type === 'sneak' || o.type === 'retreat') b.radio(sq, 'immobile', ['we cannot move, tracks are gone', 'this vehicle is not going anywhere'], 'warn', { every: 20 });
     return false;
@@ -368,7 +407,7 @@ function vehiclePath(b, sq, v, x, y, retreat = false, around = null) {
   const map = b.map, D = sq.def.vehicle, blocks = [];
   for (const u of b.vehicles) {
     const U = b.squad(u.squadId).def.vehicle; if (u === v || u.gone || Math.abs(u.speed) >= 0.3 || (u.state === 'destroyed' && !U.tracked)) continue; // a burnt out car is on the map already
-    blocks.push({ x: u.x, y: u.y, r: U.len / 2 + D.wid / 2 + 0.4, c: u.state !== 'ok' && moves(D, U) ? (U.tracked ? 8 : 3) : 25 });
+    blocks.push({ x: u.x, y: u.y, r: U.len / 2 + D.wid / 2 + 0.4, w: (U.wid + D.wid) / 2 + 0.4, cos: Math.cos(u.heading), sin: Math.sin(u.heading), c: u.state !== 'ok' && moves(D, U) ? (U.tracked ? 8 : 3) : 25 });
   }
   if (around) v.shun = { ...around, until: b.time + 12 }; // remember it, or the next plan leads straight back here
   if (v.shun && v.shun.until > b.time) blocks.push(v.shun);
@@ -376,7 +415,10 @@ function vehiclePath(b, sq, v, x, y, retreat = false, around = null) {
   const goal = retreat ? { x: clamp(x, 1, map.w - 1), y: clamp(y, 1, map.h - 1) } : nearestOpen(map, x, y, 'veh', 16, D.wid) || { x, y };
   const avoid = !wheels && !blocks.length ? null : (px, py) => {
     let c = 0;
-    for (const k of blocks) if (Math.abs(px - k.x) < k.r && Math.abs(py - k.y) < k.r && dist2(px, py, k.x, k.y) < k.r * k.r) c += k.c || 25;
+    for (const k of blocks) {
+      const dx = px - k.x, dy = py - k.y; if (Math.abs(dx) > k.r + 2 || Math.abs(dy) > k.r + 2) continue; if (!k.w) { if (dx * dx + dy * dy < k.r * k.r) c += 25; continue; }
+      const l = Math.abs(dx * k.cos + dy * k.sin), q = Math.abs(dy * k.cos - dx * k.sin); if (l < k.r && q < k.w) c += k.c; else if (l < k.r + 1 && q < k.w + 1) c += k.c * 0.16; // the hull as it stands, and rather a metre more
+    }
     if (wheels) { const t = map.tile(px, py); if (t === T.LOWWALL || t === T.SANDBAG) c += 40; }
     return c;
   };
@@ -404,7 +446,7 @@ function stepOrder(b, sq) {
   const men = menOf(b, sq); if (!men.length) return;
   const v = men[0].crew ? b.vehicle(sq.vehicleId) : null;
   let there;
-  if (v) there = !v.path && !v.unstick;
+  if (v) there = !v.path && !v.unstick && !v.give;
   else {
     // Men in cover, or still shaking, have not arrived: they come after the others as soon as it is safe.
     let walking = 0, even = 0, hiding = 0;
@@ -420,7 +462,7 @@ function stepOrder(b, sq) {
     const [p, q] = o.path; if (dist(sq.x, sq.y, p.x, p.y) < 5 || dist(sq.x, sq.y, q.x, q.y) < dist(p.x, p.y, q.x, q.y)) o.path.shift();
   }
   if (!there) return;
-  if (v) stoppedShort(b, sq, v, o);
+  if (v) stoppedShort(b, sq, v, o); else if (teamShort(b, sq, men, o)) return;
   if (ADVANCES.has(o.type) && o.type !== 'smoke') b.finishOrder(sq);
   else if ((o.type === 'defend' || o.type === 'ambush' || o.type === 'hold') && !sq.settled) { sq.settled = true; o.path = null; if (o.type === 'hold') o.done = true; }
   if (sq.settled && sq.queue.length) b.finishOrder(sq);
@@ -477,10 +519,10 @@ function moveSoldier(b, s, sq, dt) {
   s.fatigue = clamp(s.fatigue + (g.run ? 2.3 - s.xp * 0.6 : g.stance === 'prone' ? 0.5 : 0.12) * dt, 0, 100);
   if (b.vehicles.length && (b.tick + s.beat) % 3 === 0 && s.skirtAt <= now) skirt(b, s);
   walkPath(b, s, v, dt);
-  // Judge by ground gained in a second, not by steps taken: a comrade or a parked hull may push a man back every time.
+  // Judge by ground gained in a second, not by steps taken: a comrade or a parked hull may push a man back every time. And little ground only counts when it brings him nearer: two men side by side behind a hull sway to and fro for ever.
   if (b.tick % 10 !== s.beat || !s.path) return;
-  const gained = dist(s.markX, s.markY, s.x, s.y); s.markX = s.x; s.markY = s.y;
-  if (now - s.markAt > 1.5 || gained > Math.min(0.5, v * 0.2)) { s.stuck = 0; s.markAt = now; return; }
+  const gained = dist(s.markX, s.markY, s.x, s.y), w = s.path[s.pi], nearer = w ? dist(s.markX, s.markY, w.x, w.y) - dist(s.x, s.y, w.x, w.y) : gained; s.markX = s.x; s.markY = s.y;
+  if (now - s.markAt > 1.5 || (gained > Math.min(0.5, v * 0.2) && (gained > 0.4 || nearer > gained * 0.5))) { s.stuck = 0; s.markAt = now; return; }
   s.markAt = now; s.stuck++; s.squeezeUntil = now + 1.3;
   const end = s.path[s.path.length - 1];
   if (dist(s.x, s.y, end.x, end.y) < 1.5) { const dash = s.dash; arrive(b, s); if (!dash) s.goal = { x: s.x, y: s.y }; } // somebody has my spot, this will do
@@ -546,6 +588,7 @@ function rejoin(b, s, sq) {
   b.budget.paths--;
   const route = sq.route || [];
   let k = route.length - 1; while (k >= 0 && !clearWalk(b.map, s.x, s.y, route[k].x, route[k].y)) k--;
+  if (k >= 0 && k < route.length - 1 && dist(route[k].x, route[k].y, g.x, g.y) > dist(s.x, s.y, g.x, g.y)) k = -1; // it lies behind him: his own way from here
   s.path = k >= 0 && !sq.settled ? buildRoute(b, s, route.slice(k), g, 0) : findPath(b.map, s.x, s.y, g.x, g.y, { mode: 'inf' });
   s.pi = 0;
 }
@@ -555,25 +598,35 @@ const rest = (s, dt, k = 1) => { s.fatigue = Math.max(0, s.fatigue - 2.4 * k * d
 // Standing still: stance, facing, and better cover when this spot turns out to be a bad one.
 function settle(b, s, sq, dt) {
   const now = b.time, map = b.map; s.moving = false; s.running = false; rest(s, dt);
-  if (s.rejoin && s.suppression < 28 && s.state === 'ok') rejoin(b, s, sq);
+  const had = s.path, wait = s.aside && !had && comeBack(b, s, sq); if (s.path !== had) return;
+  if (s.rejoin && !wait && s.suppression < 28 && s.state === 'ok') rejoin(b, s, sq);
   if (b.tick % 5 !== s.beat % 5) return;
   const threat = sq.threat, hot = sq.contactUntil > now || s.suppression > 15, type = sq.order.type;
   s.cover = map.cover(s.x, s.y, threat.x, threat.y);
   const indoors = map.buildingAt(s.x, s.y) >= 0;
-  if (hot && s.cover < (indoors ? 0.3 : 0.4) && now > s.nextSeek && s.state === 'ok' && type !== 'fast' && !sq.task && b.budget.cover > 0) seekCover(b, s, sq, threat);
+  if (hot && s.cover < (indoors ? 0.3 : 0.4) && now > s.nextSeek && s.state === 'ok' && type !== 'fast' && !sq.task && b.budget.cover > 0 && !(sq.lair && staysHid(b, s, sq))) seekCover(b, s, sq, threat);
   if (!s.path && !s.targetId && sq.settled && !(s.nextPost > now) && s.state === 'ok' && s.suppression < 20 && !s.rejoin && !sq.task && b.budget.cover > 0 && indoors) takePost(b, s, sq, threat);
-  const a = angleTo(s.x, s.y, threat.x, threat.y), fx = s.x + Math.cos(a) * 1.1, fy = s.y + Math.sin(a) * 1.1;
-  const own = map.tile(s.x, s.y), front = map.def(fx, fy);
-  const behind = front.low || map.tile(fx, fy) === T.WINDOW || map.tile(fx, fy) === T.BREACH || own === T.WINDOW || own === T.BREACH;
-  if (type === 'sneak' || s.suppression > 48) s.stance = behind && s.suppression < 48 ? 'crouch' : 'prone';
-  else if (behind) s.stance = 'crouch';
-  else if (indoors) s.stance = hot ? 'crouch' : type === 'ambush' ? 'crouch' : 'stand';
-  else s.stance = hot || type === 'ambush' || type === 'defend' ? 'prone' : 'crouch';
+  const a = angleTo(s.x, s.y, threat.x, threat.y);
+  s.stance = stanceAt(map, s.x, s.y, a, type, hot, s.suppression);
   if (!s.targetId) {
     // Eyes to the front, with each man covering his own bit.
     const face = (threat.real ? a : facingOf(sq)) + fan(b, s, sq) * (hot ? 0.12 : 0.42);
     s.facing = turnToward(s.facing, indoors ? lookOut(map, s, face) : face, 2.2);
   }
+}
+
+// How a man holds himself on his spot when the danger is that way. type: the order he is on, hot: they are fighting, supp: how frightened he is.
+export function stanceAt(map, x, y, a, type, hot = false, supp = 0) {
+  const fx = x + Math.cos(a) * 1.1, fy = y + Math.sin(a) * 1.1, own = map.tile(x, y), front = map.tile(fx, fy);
+  const behind = TILES[front].low || front === T.WINDOW || front === T.BREACH || own === T.WINDOW || own === T.BREACH;
+  if (type === 'sneak' || supp > 48) return behind && supp < 48 ? 'crouch' : 'prone';
+  if (behind) return 'crouch';
+  if (map.buildingAt(x, y) >= 0) return hot ? 'crouch' : type === 'ambush' ? 'crouch' : 'stand';
+  return hot || type === 'ambush' || type === 'defend' ? 'prone' : 'crouch';
+}
+// Sent into the brush to be out of sight: an enemy who is only seen is no reason to run out of it for a wall, being shot at is.
+function staysHid(b, s, sq) {
+  return !s.path && s.suppression <= SHOT_AT && !(sq.cause && b.time - sq.cause.time < SHOT_FOR && sq.cause.weight > SHOT_AT) && grows(b.map, s.x, s.y);
 }
 
 // His share of the arc, in steps to the left or right of the middle: the first man looks straight ahead, the others in
@@ -599,14 +652,16 @@ function near(b, s) { // spots somebody already has
   for (const m of b.soldiers) { if (m === s || m.crew || !onField(m)) continue; const g = m.path ? m.path[m.path.length - 1] : m; if (Math.abs(g.x - s.x) < 11 && Math.abs(g.y - s.y) < 11) taken.push({ x: g.x, y: g.y }); }
   return taken;
 }
+// The place on his way this many metres on: that is what 'forward' means, not the end of it as the crow flies.
+function further(s, far) { let px = s.x, py = s.y, left = far; for (let k = s.pi; k < s.path.length; k++) { const w = s.path[k], d = dist(px, py, w.x, w.y); if (d >= left) return { x: px + (w.x - px) * left / d, y: py + (w.y - py) * left / d }; left -= d; px = w.x; py = w.y; } return { x: px, y: py }; }
 function seekCover(b, s, sq, threat) {
   b.budget.cover--; s.nextSeek = b.time + (s.path ? 10 : 4.5) + (s.beat % 5) * 0.5; // on the way he does this once in a while, not at every shot
   const taken = near(b, s);
   // On the way somewhere: only cover that does not lead back. Otherwise a man under fire runs up and down all day.
-  const to = s.path && !s.dash ? s.path[s.path.length - 1] : null, left = to ? dist(s.x, s.y, to.x, to.y) + 1 : 0;
+  const to = s.path && !s.dash ? further(s, 14) : null, left = to ? dist(s.x, s.y, to.x, to.y) + 1 : 0;
   // Who has a roof over his head stays under it: a better place is another window, never the street outside.
   const home = b.map.buildingAt(s.x, s.y), better = c => b.map.cover(c.x, c.y, threat.x, threat.y) >= s.cover + 0.2;
-  const best = findCover(b.map, s.x, s.y, { radius: to ? 7 : 8, threat, count: to || home >= 0 ? 6 : 1, taken, home }).find(c => (!to || dist(c.x, c.y, to.x, to.y) < left) && (home < 0 || better(c)));
+  const best = findCover(b.map, s.x, s.y, { radius: to ? (s.suppression > SHOT_AT ? 7 : 3) : 8, threat, count: to || home >= 0 ? 6 : 1, taken, home }).find(c => (!to || dist(c.x, c.y, to.x, to.y) < left) && (home < 0 || better(c)));
   if (!best || !better(best) || vehicleAt(b, best.x, best.y, 0.4)) return;
   // On his own spot already: the new one is better, so that becomes his spot. Otherwise he runs to and fro.
   if (dashTo(b, s, best.x, best.y)) s.keep = !to && !!s.goal && dist(best.x, best.y, s.goal.x, s.goal.y) < ASIDE;
@@ -668,7 +723,7 @@ function separate(b, dt) {
       const dy = q.y - p.y; if (dy > 0.85 || dy < -0.85) continue;
       const still = !p.moving && !q.moving, min = still ? 0.85 : 0.6, d = hyp(dx, dy);
       if (d >= min) continue;
-      if (!still && (p.squeezeUntil > b.time || q.squeezeUntil > b.time)) continue; // passing in a doorway
+      if (p.squeezeUntil > b.time || q.squeezeUntil > b.time) continue; // passing in a doorway, or dragged against the wall
       const a = d > 0.01 ? Math.atan2(dy, dx) : (i * 1.7 + j) % 6.28, push = Math.min(min - d, still ? 3 * dt : 5 * dt);
       const pk = still ? 0.5 : p.moving ? (q.moving ? 0.5 : 1) : 0;
       nudge(map, p, -Math.cos(a) * push * pk, -Math.sin(a) * push * pk);
@@ -682,15 +737,54 @@ function separate(b, dt) {
     for (const s of list) {
       const dx = s.x - v.x, dy = s.y - v.y; if (Math.abs(dx) + Math.abs(dy) > L + W) continue;
       const lx = dx * c + dy * sn, ly = -dx * sn + dy * c; if (Math.abs(lx) >= L || Math.abs(ly) >= W) continue;
-      const side = ly >= 0 ? 1 : -1, tries = [[lx, side * W], [lx, -side * W], [lx > 0 ? L : -L, ly], [lx > 0 ? -L : L, ly]];
+      const side = ly >= 0 ? 1 : -1, end = lx > 0 ? 1 : -1, tries = [[lx, side * W], [lx, -side * W], [end * L, ly], [-end * L, ly]]; if (L - Math.abs(lx) < W + Math.abs(ly)) tries.splice(1, 0, tries.splice(2, 1)[0]); // the near end of the hull rather than through under it
       for (const [tx, ty] of tries) {
         const x = v.x + tx * c - ty * sn, y = v.y + tx * sn + ty * c;
-        if (map.walkable(x, y)) { const k = Math.min(1, 6 * dt / Math.max(0.01, dist(s.x, s.y, x, y))); s.x += (x - s.x) * k; s.y += (y - s.y) * k; break; }
+        if (!map.walkable(x, y)) continue; const k = Math.min(1, 6 * dt / Math.max(0.01, dist(s.x, s.y, x, y))); if (nudge(map, s, (x - s.x) * k, (y - s.y) * k) || !map.walkable(s.x, s.y)) break;
       }
     }
   }
 }
-function nudge(map, s, dx, dy) { if (map.walkable(s.x + dx, s.y + dy)) { s.x += dx; s.y += dy; } }
+function nudge(map, s, dx, dy) { if (!map.walkable(s.x + dx, s.y + dy)) return false; s.x += dx; s.y += dy; return true; }
+
+// ---- Room for our own vehicles ----------------------------------------------------------------------------
+
+const blocked = (map, m, dx, dy, far) => { for (let r = 0.4; r < far + 0.4; r += 0.4) { const k = Math.min(r, far); if (!map.walkable(m.x + dx * k, m.y + dy * k)) return true; } return false; };
+// Where the hull goes in the next `far` metres, as a line for its middle: along his way, or straight on when he only backs off. A little further than the end, because the hull is longer than its middle.
+function laneOf(v, D, dir, far, plan = false) { // plan: his way as it is meant, also while he backs off for a moment
+  const out = [{ x: v.x, y: v.y }]; let a = v.heading + (dir < 0 ? Math.PI : 0), p = out[0], left = far;
+  if (v.path && (plan || (!v.unstick && !v.evade))) for (let i = v.pi; i < v.path.length && left > 0; i++) { const w = v.path[i], d = dist(p.x, p.y, w.x, w.y); if (d < 0.05) continue; const k = Math.min(1, left / d); a = angleTo(p.x, p.y, w.x, w.y); out.push(p = { x: p.x + (w.x - p.x) * k, y: p.y + (w.y - p.y) * k }); left -= d; } else left = 1;
+  if (left > 0) out.push({ x: p.x + Math.cos(a) * (D.len / 2 + 1), y: p.y + Math.sin(a) * (D.len / 2 + 1) }); return out;
+}
+// How far a place is from such a line, and the way the line runs there.
+function offLane(lane, x, y) {
+  let best = Infinity, a = 0; for (let i = 1; i < lane.length; i++) { const p = lane[i - 1], q = lane[i], dx = q.x - p.x, dy = q.y - p.y, k = clamp(((x - p.x) * dx + (y - p.y) * dy) / (dx * dx + dy * dy || 1), 0, 1), d = dist(x, y, p.x + dx * k, p.y + dy * k); if (d < best) { best = d; a = Math.atan2(dy, dx); } }
+  return { d: best, a };
+}
+// A vehicle pushed him off his spot, or asked him to go. When it is past he goes back, see comeBack.
+const shifted = (b, m) => { m.aside = { goal: m.goal, at: b.time }; };
+// Nobody can shove a man through a wall. So he walks by himself, to the nearest place beside the lane: the other side, a doorway, before the hull or behind it. Under fire he looks for one with cover first.
+const BESIDE = 0.38, ASK = 1; // metres between the hull and a man with a wall behind him; seconds before he is asked again
+function stepAside(b, v, D, m, dir) {
+  const sq = b.squad(m.squadId), now = b.time; if (m.state !== 'ok' || !sq.active || m.askAt > now || (m.aside && m.dash) || b.budget.paths <= 0 || (sq.task && sq.task.kind === 'breach')) return;
+  b.budget.paths--; m.askAt = now + ASK; const map = b.map, lane = laneOf(v, D, dir, 24), c = Math.cos(v.heading), s = Math.sin(v.heading), L = D.len / 2 + 0.3, W = D.wid / 2 + 0.3, others = [];
+  for (const o of b.soldiers) if (o !== m && !o.crew && onField(o)) { const g = o.path ? o.path[o.path.length - 1] : o; if (Math.abs(g.x - m.x) < 25 && Math.abs(g.y - m.y) < 25) others.push(g); }
+  const under = (x, y, more = 0) => { const dx = x - v.x, dy = y - v.y, l = (dx * c + dy * s) * dir; return l > -L && l < L + more && Math.abs(dy * c - dx * s) < W + (more ? 0.1 : 0); }, avoid = (x, y) => (under(x, y) ? FAR : 0);
+  const free = (x, y, beside = BESIDE) => !under(x, y, 3) && offLane(lane, x, y).d > D.wid / 2 + beside && !others.some(o => dist2(o.x, o.y, x, y) < 0.64) && !vehicleAt(b, x, y, 0.3), hot = sq.contactUntil > now || m.suppression > 15, t = sq.threat;
+  const way = (hot && wayOut(map, m.x, m.y, (x, y) => map.cover(x, y, t.x, t.y) > 0.3 && free(x, y), { avoid, max: 9 })) || wayOut(map, m.x, m.y, (x, y) => free(x, y, BESIDE * 2.5), { avoid, max: 9 }) || wayOut(map, m.x, m.y, (x, y) => free(x, y), { avoid, max: 32 }); if (!way) return;
+  shifted(b, m); m.path = way; m.pi = 0; m.dash = true; m.keep = false; m.rejoin = false; m.stuck = 0;
+}
+// The vehicle is past: back to his own spot. True as long as he still has to wait for that. Who is under fire does not give up cover for it, and who was on the march goes on with that.
+function comeBack(b, s, sq) {
+  const a = s.aside, g = s.goal, now = b.time; if (a.goal !== g || !g || s.state !== 'ok') { s.aside = null; return false; }
+  if (now - a.at < 1 || (b.tick + s.beat) % 5) return true; // twice a second will do
+  if (now - a.at < 60 && b.vehicles.some(v => { if (v.gone || v.state !== 'ok' || !(v.path || v.unstick) || v.side !== s.side || dist(v.x, v.y, g.x, g.y) > 30) return false; const D = b.squad(v.squadId).def.vehicle; return offLane(laneOf(v, D, 1, 30, true), g.x, g.y).d < D.wid / 2 + 0.7; })) return true; // it is still there, or there is another one behind it
+  if (vehicleAt(b, g.x, g.y, 0.4)) { if (now - a.at < 6) return true; s.goal = { x: s.x, y: s.y }; s.aside = null; s.rejoin = false; return false; } // it stands on his place now
+  if (!sq.settled) { s.aside = null; s.rejoin = dist(s.x, s.y, g.x, g.y) > 1; return false; }
+  const far = dist(s.x, s.y, g.x, g.y); if (far < 0.6) { s.aside = null; s.rejoin = false; return false; }
+  if (s.suppression >= 28) return true; const t = sq.threat, hot = sq.contactUntil > now || s.suppression > 15; if (hot && b.map.cover(g.x, g.y, t.x, t.y) < b.map.cover(s.x, s.y, t.x, t.y) + 0.1) { s.goal = { x: s.x, y: s.y }; s.aside = null; s.rejoin = false; return false; }
+  if (b.budget.paths <= 0) return true; b.budget.paths--; s.aside = null; s.rejoin = false; const way = clearWalk(b.map, s.x, s.y, g.x, g.y) ? [{ x: g.x, y: g.y }] : findPath(b.map, s.x, s.y, g.x, g.y, { mode: 'inf', maxNodes: 3000 }); if (way) { s.path = way; s.pi = 0; s.stuck = 0; } return false;
+}
 
 // ---- Each step: vehicles -------------------------------------------------------------------------------
 
@@ -712,6 +806,8 @@ function hullFits(b, v, D, x, y, h, crush, grow = 0) {
   }
   return true;
 }
+// Who does not fit where he stands may drive off whatever is in his way, over the corner of a wall as well, but his middle never goes into one.
+const getsOff = (b, v, D, x, y) => !hullFits(b, v, D, v.x, v.y, v.heading, null) && (!b.map.inside(x, y) || b.map.drivable(x, y) || !b.map.drivable(v.x, v.y));
 export const standsFree = (b, v, D, x, y, h) => hullFits(b, v, D, x, y, h, null); // for who puts vehicles on the map
 // How far two hulls lie in each other, 0 when they do not touch.
 function overlap(D, x, y, h, u, U) {
@@ -741,8 +837,14 @@ function scrape(b, v, D, fx, fy, h, dt) {
   }
   return false;
 }
-// Nobody is pushed aside with the flank: would he touch another vehicle there, or lie deeper in it than he does now?
-const against = (b, v, D, x, y, h) => b.vehicles.some(u => { if (u === v || u.gone || u.state === 'destroyed' || Math.abs(u.x - x) + Math.abs(u.y - y) > 16) return false; const U = b.squad(u.squadId).def.vehicle, z = overlap(D, x, y, h, u, U); return z > 0 && z > overlap(D, v.x, v.y, v.heading, u, U); });
+// Hulls are solid for each other as well: whom would he touch there, or lie deeper in than he does now? Two that already lie in each other can always come apart: whatever takes their middles away from each other is allowed. push: an empty car that he may push is no obstacle.
+function against(b, v, D, x, y, h, push = false) {
+  for (const u of b.vehicles) {
+    if (u === v || u.gone || u.state === 'destroyed' || Math.abs(u.x - x) + Math.abs(u.y - y) > 16) continue; const U = b.squad(u.squadId).def.vehicle; if (push && u.state === 'abandoned' && moves(D, U)) continue;
+    const z = overlap(D, x, y, h, u, U); if (z <= 0) continue; const was = overlap(D, v.x, v.y, v.heading, u, U); if (z > was && !(was > 0.15 && dist2(x, y, u.x, u.y) >= dist2(v.x, v.y, u.x, u.y))) return u;
+  }
+  return null;
+}
 // Another squeeze puts the points that are looked at in other places, and then the corner beside him may lie under one of them. Whoever does not fit where he stands may drive off through anything, so he only takes a size that fits here.
 const TIGHTER = [0.3, 0.35, 0.4, 0.45, 0.5, 0.6, 0.7, 0.8, 0.9, 0.25, 0.2, 0.15, 0.1]; // the usual step first
 function resize(b, v, D, to) { const was = v.squeeze; v.squeeze = clamp(to, 0, 0.9); if (hullFits(b, v, D, v.x, v.y, v.heading, null)) return true; v.squeeze = was; return false; }
@@ -756,29 +858,43 @@ function flatten(b, v, D, tiles) {
   v.speed *= slow;
 }
 
-// Something of ours in the way? Returns the distance to it, and asks people to step aside.
+const BY = 0.2; // metres beside the hull that are enough to drive past a man
+// Something of ours in the way? Returns the distance to it, and asks people to step aside. v.held: the vehicle he stands behind, v.calm: whatever it is will be gone in a moment.
 function clearAhead(b, v, D, dir, dt) {
   const c = Math.cos(v.heading) * dir, s = Math.sin(v.heading) * dir, reach = D.len / 2 + 2 + Math.abs(v.speed) * 1.1;
-  let near = Infinity; v.behind = v.push = null;
+  let near = Infinity; v.behind = v.push = v.held = null; v.calm = false; const E = { len: D.len, wid: D.wid + 0.3 };
   for (const m of b.soldiers) {
-    if (m.crew || m.state === 'gone' || m.state === 'dead' || (m.side !== v.side && m.state !== 'surrendered')) continue;
+    if (m.crew || m.up || m.state === 'gone' || m.state === 'dead' || (m.side !== v.side && m.state !== 'surrendered')) continue;
     const dx = m.x - v.x, dy = m.y - v.y, lx = dx * c + dy * s; if (lx < 0 || lx > reach) continue;
-    const ly = -dx * s + dy * c; if (Math.abs(ly) > D.wid / 2 + 0.7) continue;
-    if (Math.abs(ly) < D.wid / 2 + 0.15) near = Math.min(near, lx - D.len / 2); // the others are only asked to step back
-    // Whoever cannot walk is dragged out of the way, which takes longer.
-    const slow = m.state === 'down' || m.state === 'pinned', k = (ly >= 0 ? 1 : -1) * (slow ? 0.8 : 1.8) * dt; nudge(b.map, m, -s * k, c * k);
+    const ly = -dx * s + dy * c, out = Math.abs(ly) - D.wid / 2; if (out > 0.7) continue;
+    // Whoever cannot walk is dragged out of the way, which takes longer. To the other side when a wall leaves no room on his, but only before the bow: beside the hull that is right through under it. He does not crawl back meanwhile.
+    const slow = m.state === 'down' || m.state === 'pinned', led = slow || m.state === 'surrendered', goes = !led && m.dash && m.aside && m.path, hand = ly >= 0 ? 1 : -1;
+    const k = (led && lx > D.len / 2 && blocked(b.map, m, -s * hand, c * hand, BY - out) && !blocked(b.map, m, s * hand, -c * hand, BY + D.wid / 2 + Math.abs(ly)) ? -hand : hand) * (slow ? 0.8 : 1.8) * dt, moved = !goes && (nudge(b.map, m, -s * k, c * k) || (led && nudge(b.map, m, -s * k / 5, c * k / 5))); // who is on his way out of here is left alone. Dragged men go the last bit to the wall in small steps
+    if (led && moved) m.squeezeUntil = b.time + 0.3; // up against whoever lies there already
+    if (moved && m.crawl) { m.crawl = m.dash = m.keep = false; m.path = null; m.rejoin = true; m.nextSeek = b.time + 3; }
+    if (m.goal && !m.path) shifted(b, m);
+    if (out < (lx > D.len / 2 - 0.4 ? BY - 0.05 : -0.3)) { // the others are only asked to step back, and past somebody who stands along the flank he can drive
+      if (lx - D.len / 2 < near) { near = lx - D.len / 2; v.calm = moved || !!goes; }
+      if (!led && (!moved || v.waited > 0.4)) stepAside(b, v, D, m, dir); // or he walks towards us, and is back in front of the bow every time
+    }
     if (slow && lx < D.len / 2 + 2.5) v.behind = { x: m.x, y: m.y, r: 3 };
   }
   for (const u of b.vehicles) {
     if (u === v || u.gone || u.state === 'destroyed') continue;
     const U = b.squad(u.squadId).def.vehicle, dx = u.x - v.x, dy = u.y - v.y, lx = dx * c + dy * s, half = (Math.abs(Math.cos(u.heading - v.heading)) * U.len + Math.abs(Math.sin(u.heading - v.heading)) * U.wid) / 2;
-    if (lx < 0 || lx > reach + half) continue;
+    if (lx < 0 || lx > reach + half || (lx < 0.6 && overlap(D, v.x, v.y, v.heading, u, U) > 0.15)) continue; // he lies half in this one, side by side: out of it, whichever way
     const wide = (Math.abs(Math.sin(u.heading - v.heading)) * U.len + Math.abs(Math.cos(u.heading - v.heading)) * U.wid) / 2;
     const push = u.state === 'abandoned' && moves(D, U); if (Math.abs(-dx * s + dy * c) > D.wid / 2 + wide + (push ? -0.7 : 0.2)) continue; // an empty car is scraped past
-    const gap = lx - D.len / 2 - half; if (push) { if (gap < 0.3 && !v.push) v.push = u.id; continue; } if (gap < near) { near = gap; v.behind = { x: u.x, y: u.y, r: U.len / 2 + D.wid / 2 + 1 }; }
+    let gap = lx - D.len / 2 - half; if (push) { if (gap < 0.3 && !v.push) v.push = u.id; continue; } if (gap >= near) continue;
+    if (Math.abs(Math.sin(2 * (u.heading - v.heading))) > 0.05) { let r = Math.max(0, gap); while (r < reach && overlap(E, v.x + c * r, v.y + s * r, v.heading, u, U) <= 0) r += 0.4; if (r >= reach) continue; gap = Math.max(gap, r - 0.4); } // he stands at an angle: what counts is his corner, and not the box round him
+    if (u.path && !v.give && !v.unstick) gap -= ROOM; // who is on his way as well may have to back off
+    if (gap < near) { near = gap; held(v, D, u, U); }
   }
   return near;
 }
+const ROOM = 2;
+// He stands behind this one. Whoever drives, or waits in a queue himself, is not in the way for good.
+function held(v, D, u, U) { v.behind = { x: u.x, y: u.y, r: U.len / 2 + D.wid / 2 + 1 }; v.held = u.id; v.calm = Math.abs(u.speed) > 0.3 || (!!u.path && u.held !== v.id && !(u.lets && u.lets.by === v.id)); }
 
 // The empty car slides along in front of the bow and to the side where there is room, and turns until it stands along the way. A car of his that will not go away is driven flat, one of ours is only pushed. False when it cannot go anywhere.
 function pushAside(b, v, D, u, dir, dt) {
@@ -808,26 +924,30 @@ function moveVehicle(b, v, sq, dt) {
   if (v.evade && now < v.evade.until) { // front to the danger, backwards out of it
     want = angleTo(v.x, v.y, v.evade.x, v.evade.y); dir = -1; top = D.speed * 0.6;
     if (Math.abs(angleDiff(v.heading, want)) > 2) { want += Math.PI; dir = 1; } // it came from behind: drive off forwards
-  } else if (v.unstick && now < v.unstick.until) { want = v.heading; dir = v.unstick.dir; top = D.speed * 0.3; }
+  } else if (v.unstick && now < v.unstick.until) { want = v.heading; dir = v.unstick.dir; top = D.speed * 0.3;
+    if (v.unstick.swing && v.path) { const w = v.path[v.pi], a = angleTo(v.x, v.y, w.x, w.y); if (Math.abs(angleDiff(v.heading, a)) < 1.8) want = a; } // away from a hull he turns his nose to where he goes next, or he stands before it again
+  }
   else {
     if (v.evade) { v.evade = null; if (v.path) replan(b, sq, v); }
     if (v.unstick) { v.unstick = null; replan(b, sq, v); }
-    if (v.advance && v.path && b.tick % 5 === 0) {
+    if (v.advance && b.tick % 5 === 0 && (v.give ? !v.path : v.path)) { // who makes room for somebody first gets out of his way
       const line = canBear(b.map, v.x, v.y, v.advance.x, v.advance.y) && dist(v.x, v.y, v.advance.x, v.advance.y) < 200;
-      if (line || dist(v.x, v.y, v.advance.from.x, v.advance.from.y) > 45) {
-        v.path = null; v.advance = null;
+      if (line || (v.path && dist(v.x, v.y, v.advance.from.x, v.advance.from.y) > 45)) {
+        v.path = null; v.advance = null; v.give = null;
         if (!line) { sq.noShot = true; b.radio(sq, 'noshot', [`no line on ${placeName(b, o.x, o.y)} from here`, `we still cannot see ${placeName(b, o.x, o.y)}`], 'warn', { every: o.by === 'ai' ? 90 : 8 }); }
       }
     }
-    if (v.path && !idle) {
+    if (v.give && !v.path && !idle) madeWay(b, sq, v, D);
+    if (v.path && !v.give && !idle && v.final && b.tick % 10 === 0 && dist(v.x, v.y, v.final.x, v.final.y) < 18) stopBeside(b, sq, v, D);
+    if (v.path && !idle && !(v.lets && letsGo(b, v))) {
       const last = v.pi >= v.path.length - 1; let w = v.path[v.pi], d = dist(v.x, v.y, w.x, w.y);
-      if (last ? d < 1.6 : d < Math.max(3, Math.abs(v.speed) * 0.55) && mayTurn(b, v, D, w, d, v.path[v.pi + 1])) {
+      if (last ? d < (v.give ? 0.9 : 1.6) : d < Math.max(3, Math.abs(v.speed) * 0.55) && mayTurn(b, v, D, w, d, v.path[v.pi + 1])) {
         if (last) { v.path = null; v.speed *= 0.5; } else { v.pi++; w = v.path[v.pi]; d = dist(v.x, v.y, w.x, w.y); }
       }
       if (v.path) {
         want = angleTo(v.x, v.y, w.x, w.y); let off = angleDiff(v.heading, want);
         let left = d; for (let i = v.pi + 1; i < v.path.length; i++) left += dist(v.path[i - 1].x, v.path[i - 1].y, v.path[i].x, v.path[i].y);
-        v.backing = Math.abs(off) > (v.backing ? 1.4 : 2.1) && left < 20 && o.type !== 'retreat'; // short hop back: reverse, and finish it, or he rocks to and fro on the spot
+        v.backing = Math.abs(off) > (v.backing ? 1.4 : 2.1) && (left < 20 || v.give) && o.type !== 'retreat'; // short hop back: reverse, and finish it, or he rocks to and fro on the spot
         if (v.backing) { dir = -1; want += Math.PI; off = angleDiff(v.heading, want); }
         top = D.speed * (o.type === 'sneak' ? 0.3 : o.type === 'fast' || o.type === 'retreat' || sq.contactUntil > now ? 1 : 0.65);
         top /= clamp(b.map.inside(v.x, v.y) ? Math.min(3, b.map.def(v.x, v.y).veh) : 1, 1, 2.2);
@@ -843,15 +963,17 @@ function moveVehicle(b, v, sq, dt) {
   }
 
   // Do not drive over friends.
-  if (top > 0) {
-    const gap = clearAhead(b, v, D, dir, dt);
+  const hit = v.hit && (v.path || v.unstick || v.evade) ? b.vehicle(v.hit) : null; v.held = v.hit = null;
+  if (top > 0 || hit) {
+    const gap = top > 0 ? clearAhead(b, v, D, dir, dt) : Infinity; if (hit && !v.held) held(v, D, hit, b.squad(hit.squadId).def.vehicle);
     if (v.push) top = Math.min(top, b.squad(b.vehicle(v.push).squadId).def.vehicle.tracked ? 0.9 : 2.2);
-    if (gap < 1.1) { top = 0; v.waited += dt; } else { if (gap < 7) top = Math.min(top, 1 + gap * 0.45); v.waited = Math.max(0, v.waited - dt * 0.5); }
-    if (v.waited > 3.5) {
-      v.waited = 0; v.stuckN++;
-      if (v.path && v.final && dist(v.x, v.y, v.final.x, v.final.y) < 12) v.path = v.final = null; // close enough, somebody is parked on it
+    if (gap < 1.1 || hit) { if (gap < 1.1) top = 0; v.waited += dt * (v.calm ? 0.3 : hit && b.vehicles.indexOf(hit) < b.vehicles.indexOf(v) ? 2 : 1); } else { if (gap < 7) top = Math.min(top, 1 + gap * 0.45); v.waited = Math.max(0, v.waited - dt * 0.5); }
+    const u = v.held && b.vehicle(v.held); if (u && v.waited > 0.4 && u.side === v.side && u.held === v.id && v.path && u.path && !v.evade && !u.evade) makeWay(b, v, u);
+    if (v.waited > (u && !v.calm && stays(b, u) ? 1.2 : 3.5)) {
+      v.waited = 0; v.stuckN++; if (u && u.give && u.give.to === v.id && !u.path && u.give.poor++) { u.give.until = 0; u.shun = { x: u.x, y: u.y, r: 8, until: now + 40 }; } // he stands aside for us, and twice we could not get past: this is no place to wait, he drives on
+      if (v.stuckN > 1 && u && v.path && v.final && stays(b, u) && dist(v.x, v.y, v.final.x, v.final.y) < 12) { v.path = null; v.beside = u.side === v.side; } // somebody is parked right in front of it: close enough
       else if (v.stuckN > 6) giveUp(b, sq, v);
-      else { if (v.evade) v.evade = null; replan(b, sq, v, v.behind); v.unstick = { until: now + 1.1, dir: -dir }; }
+      else { if (v.evade) v.evade = null; replan(b, sq, v, v.behind); v.unstick = { until: now + 0.9 + (clamp(2 - gap, 0.5, 9) + v.stuckN * 0.7) / (D.speed * 0.3), dir: hit ? ((hit.x - v.x) * Math.cos(v.heading) + (hit.y - v.y) * Math.sin(v.heading) > 0 ? -1 : 1) : -dir, swing: !!u }; }
     }
   }
 
@@ -861,16 +983,17 @@ function moveVehicle(b, v, sq, dt) {
   if (want !== null) {
     const grip = D.tracked ? 1 : clamp(Math.abs(v.speed) / 2.2, 0, 1), h = turnToward(v.heading, v.heading + angleDiff(v.heading, want), D.turn * grip * dt);
     if (h !== v.heading) { // who stands on a stump already may turn off it, just as he may drive off it
-      const crush = []; if (hullFits(b, v, D, v.x, v.y, h, crush) || !hullFits(b, v, D, v.x, v.y, v.heading, null)) { v.heading = h; if (crush.length) flatten(b, v, D, crush); } else if (!back && scrape(b, v, D, 0, 0, h, dt)) slid = true; else v.wedged = true;
+      const crush = [], u = against(b, v, D, v.x, v.y, h, true); if (u) { if (Math.abs(v.speed) < 0.2) v.hit = u.id; } else if (hullFits(b, v, D, v.x, v.y, h, crush) || !hullFits(b, v, D, v.x, v.y, v.heading, null)) { v.heading = h; if (crush.length) flatten(b, v, D, crush); } else if (!back && scrape(b, v, D, 0, 0, h, dt)) slid = true; else v.wedged = true;
     }
     if (v.heading > Math.PI) v.heading -= Math.PI * 2; else if (v.heading < -Math.PI) v.heading += Math.PI * 2;
   }
   let blocked = false;
   if (Math.abs(v.speed) > 0.03) {
-    const nx = v.x + Math.cos(v.heading) * v.speed * dt, ny = v.y + Math.sin(v.heading) * v.speed * dt, crush = [];
+    const nx = v.x + Math.cos(v.heading) * v.speed * dt, ny = v.y + Math.sin(v.heading) * v.speed * dt, crush = []; let hull;
     if (v.push && !pushAside(b, v, D, b.vehicle(v.push), dir, dt)) { blocked = true; v.speed = 0; }
     else if (leaves(b, v, D, nx, ny, v.heading)) { blocked = true; v.speed = 0; }
-    else if (hullFits(b, v, D, nx, ny, v.heading, crush) || !hullFits(b, v, D, v.x, v.y, v.heading, null)) { v.x = nx; v.y = ny; if (v.slid && dist(v.x, v.y, v.slidAt.x, v.slidAt.y) > 3) v.slid = 0; if (crush.length) flatten(b, v, D, crush); runOver(b, v, D); }
+    else if ((hull = against(b, v, D, nx, ny, v.heading, true))) { v.hit = hull.id; v.speed = 0; }
+    else if (hullFits(b, v, D, nx, ny, v.heading, crush) || getsOff(b, v, D, nx, ny)) { v.x = nx; v.y = ny; if (v.slid && dist(v.x, v.y, v.slidAt.x, v.slidAt.y) > 3) v.slid = 0; if (crush.length) flatten(b, v, D, crush); runOver(b, v, D); }
     else if (back || (!slid && !scrape(b, v, D, nx - v.x, ny - v.y, v.heading, dt))) { blocked = true; v.speed = 0; }
   }
   // Wedged against something: back off, look for another way, and in the end say so. Who cannot turn round beside a wall is wedged as well, although he still rolls: every metre takes him further away.
@@ -916,18 +1039,92 @@ function replan(b, sq, v, around = null) {
   const e = v.final || sq.order; if (!v.path || b.budget.paths <= 0) return;
   b.budget.paths--;
   const way = vehiclePath(b, sq, v, e.x, e.y, sq.order.type === 'retreat', around);
-  if (way) { v.path = way; v.pi = 0; sq.order.path = way.map(p => ({ x: p.x, y: p.y })); }
+  if (way) { v.path = way; v.pi = 0; v.give = null; sq.order.path = way.map(p => ({ x: p.x, y: p.y })); }
+}
+// Does this one stand there for good, as far as anybody can tell? Not who is on his way, or gets ready to go.
+const stays = (b, u) => { const q = b.squad(u.squadId); return u.state !== 'ok' || !(u.path || u.unstick || u.give || u.evade || Math.abs(u.speed) > 0.3 || (q.needPlan && !q.waiting)); };
+// Somebody is parked on the place he was sent to: then he stops beside it, as near as there is room. Who only drives past does not count, nor an empty car that he pushes away, nor an enemy whom nobody has seen.
+function stopBeside(b, sq, v, D) {
+  const f = v.final, h = dist(v.x, v.y, f.x, f.y) > 4 ? angleTo(v.x, v.y, f.x, f.y) : v.heading, E = { len: D.len + 1, wid: D.wid + 0.7 }, near = b.vehicles.filter(u => u !== v && !u.gone && u.state !== 'destroyed' && dist(u.x, u.y, f.x, f.y) < 45 && stays(b, u) && !(u.state === 'abandoned' && moves(D, b.squad(u.squadId).def.vehicle)) && (u.side === v.side || b.visible[v.side].has(u.id)));
+  const on = (x, y) => near.find(u => overlap(E, x, y, h, u, b.squad(u.squadId).def.vehicle) > 0), taken = (x, y) => !!on(x, y), who = on(f.x, f.y); if (!who || b.budget.paths <= 0) return;
+  b.budget.paths--; const way = wayOut(b.map, f.x, f.y, (x, y) => !taken(x, y), { mode: 'veh', width: D.wid, max: 30 }), p = way && way[way.length - 1]; v.beside = who.side === v.side;
+  if (!p || (dist(v.x, v.y, f.x, f.y) < dist(p.x, p.y, f.x, f.y) + 1 && !taken(v.x, v.y))) { v.path = null; return; }
+  v.final = p; replan(b, sq, v);
+}
+// Two who want through the same street from both sides. One of them backs out of it, or goes to the side where the other can get past: whoever is there soonest. Who already does that for somebody goes first now.
+function makeWay(b, v, u) {
+  if (v.roomAt > b.time || b.budget.paths < 2 || (v.give && u.give) || v.lets || u.lets) return; b.budget.paths -= 2;
+  const again = v.round && v.round.id === u.id && b.time - v.round.at < 40; const goes = first(b, v), comes = first(b, u), more = inStreet(b, v) && b.vehicles.some(w => w !== v && w !== u && w.path && w.side === v.side && dist(w.x, w.y, (v.x + u.x) / 2, (v.y + u.y) / 2) < 30); if (!v.give && !u.give && !again && !more) { v.round = { id: u.id, at: b.time }; u.round = { id: v.id, at: b.time }; if (!roundHim(b, v, u)) roundHim(b, u, v); return; } // once, and when that does not work one of them makes room. In the next step, these searches are not cheap
+  const own = v.give ? null : roomFor(b, v, u, more), his = u.give ? null : roomFor(b, u, v, more); v.roomAt = u.roomAt = b.time + 5; if (!own && !his) return;
+  const w = !his || (own && own.far + goes <= his.far + comes) ? v : u, r = w === v ? own : his; w.path = r.way; w.pi = 0; w.unstick = null; w.waited = 0; w.give = { to: w === v ? u.id : v.id, until: b.time + 60, more, poor: 0 };
+  const o = w === v ? u : v; o.waited = 0; o.unstick = null; if (!o.give) o.lets = { by: w.id, until: b.time + 30 }; // he keeps his distance until the other stands where he wants to stand
+}
+// Does somebody close by make room already for one who drives the same way? Then this one goes first as well, or in a broad street two pairs each decide something else.
+const first = (b, v) => (b.vehicles.some(w => { const z = w.give && b.vehicle(w.give.to); return z && z !== v && z.side === v.side && dist(v.x, v.y, z.x, z.y) < 60 && Math.cos(v.heading - z.heading) > 0.5; }) ? 60 : 0);
+// Is there room to drive round him? Then he backs off a little and swings out, and the other one waits until he is past.
+function roundHim(b, v, u) {
+  const sq = b.squad(v.squadId), D = sq.def.vehicle, U = b.squad(u.squadId).def.vehicle, e = v.final || sq.order, way = vehiclePath(b, sq, v, e.x, e.y, sq.order.type === 'retreat'); if (!way) return false;
+  const E = { len: D.len, wid: D.wid + 0.5 }; let x = v.x, y = v.y, gone = 0, far = 0; for (const p of v.path) { far += dist(x, y, p.x, p.y); x = p.x; y = p.y; } x = v.x; y = v.y;
+  for (const p of way) { const d = dist(x, y, p.x, p.y), h = angleTo(x, y, p.x, p.y); for (let r = 0; r < d; r += 1) if (gone + r > 3 && gone + r < 40 && overlap(E, x + (p.x - x) * r / d, y + (p.y - y) * r / d, h, u, U) > 0) return false; gone += d; x = p.x; y = p.y; }
+  if (gone > far + 25) return false; v.path = way; v.pi = 0; v.waited = u.waited = 0; sq.order.path = way.map(p => ({ x: p.x, y: p.y })); u.unstick = null; u.lets = { by: v.id, until: b.time + 14, round: true };
+  v.unstick = { until: b.time + (D.tracked ? 1.6 : 2.8), dir: Math.abs(angleDiff(v.heading, angleTo(v.x, v.y, u.x, u.y))) < 1.57 ? -1 : 1, swing: true }; v.roomAt = u.roomAt = b.time + 8; return true;
+}
+// Houses on both sides, and no room to swing out for three.
+function inStreet(b, v) { const c = Math.cos(v.heading), s = Math.sin(v.heading); let free = 0; for (const e of [1, -1]) for (let r = 0.5; r < 8 && b.map.drivable(v.x - s * r * e, v.y + c * r * e); r += 1) free++; return free < 13; }
+function roomFor(b, v, u, more) { // more: in a street, and others are coming as well, so out of it altogether
+  const sq = b.squad(v.squadId), D = sq.def.vehicle, U = b.squad(u.squadId).def.vehicle, map = b.map, rest = [], queue = [], lanes = [], keep = w => { const W = b.squad(w.squadId).def.vehicle, l = laneOf(w, W, 1, 90, true); lanes.push([l, W]); for (let i = 1; i < l.length - 1; i++) { const a = angleTo(l[i - 1].x, l[i - 1].y, l[i].x, l[i].y); if (Math.abs(angleDiff(a, angleTo(l[i].x, l[i].y, l[i + 1].x, l[i + 1].y))) > 0.4) lanes.push([[l[i], { x: l[i].x + Math.cos(a) * W.len, y: l[i].y + Math.sin(a) * W.len }], W]); } }; keep(u); // his lane, and at every corner a bit further straight on: a long hull comes out of a street before it turns
+  const inHullOf = (w, x, y) => { const W = b.squad(w.squadId).def.vehicle, c = Math.cos(w.heading), s = Math.sin(w.heading), dx = x - w.x, dy = y - w.y; return Math.abs(dx * c + dy * s) < W.len / 2 + D.wid / 2 && Math.abs(dy * c - dx * s) < W.wid / 2 + D.wid / 2; };
+  for (const w of b.vehicles) if (w !== v && !w.gone && w.state !== 'destroyed' && dist(w.x, w.y, v.x, v.y) < 90) {
+    const comes = more && w !== u && w.path && !w.give && w.side === v.side && Math.cos(w.heading - v.heading) < -0.3; if (comes) keep(w); (w === u || comes || stays(b, w) ? rest : queue).push(w); // whoever comes behind him has to get past as well
+  }
+  if (u.give) keep(b.vehicle(u.give.to));
+  const near = dist(v.x, v.y, u.x, u.y) - 0.5, solid = (x, y) => dist2(x, y, u.x, u.y) < near * near || rest.some(w => inHullOf(w, x, y)) ? FAR : queue.some(w => inHullOf(w, x, y)) ? 5 : 0; // whoever stands in line behind him can go back as well
+  const poor = v.shun && v.shun.until > b.time ? v.shun : null, free = (x, y) => !(poor && dist2(x, y, poor.x, poor.y) < poor.r * poor.r) && lanes.every(([l, W]) => { const { d, a } = offLane(l, x, y); return d > (D.len + W.wid) / 2 + 1.1 || (!more && !u.give && passes(b, v, D, u, U, x, y, a)); }) && !rest.some(w => dist2(w.x, w.y, x, y) < 25 && vehicleAt(b, x, y, D.wid / 2, v)); // out of the lane with his whole length, however he stands, or beside it in a street that is wide enough for both
+  const way = wayOut(map, v.x, v.y, free, { mode: 'veh', width: D.wid, plough: D.tracked, avoid: solid, max: 120 }); if (!way) return null;
+  const line = [v, ...way]; let far = sq.order.type === 'retreat' ? 30 : 0; for (let i = 1; i < line.length; i++) far += dist(line[i - 1].x, line[i - 1].y, line[i].x, line[i].y); return { way, far: far + 25 * queue.filter(w => offLane(line, w.x, w.y).d < 3).length }; // whoever has others behind him stays, they would all have to go back
+}
+// With him standing there at the side of the street, can the other one drive past?
+function passes(b, v, D, u, U, x, y, h) {
+  const c = Math.cos(h), s = Math.sin(h), dx = x - v.x, dy = y - v.y, map = b.map; if (dist(x, y, u.x, u.y) < (D.len + U.len) / 2 + 9 || Math.abs(dx * c + dy * s) < Math.abs(dy * c - dx * s) * 5) return false; // he needs a few metres to get to the side, and the other one to swing out
+  const on = (u.x - x) * c + (u.y - y) * s > 0 ? 1 : -1, open = (e, wide, far = 8) => { for (let l = -8; l <= far; l += 2) for (let r = wide; r > 0; r -= 0.9) { const px = x + c * l * on - s * r * e, py = y + s * l * on + c * r * e; if (map.inside(px, py) && !map.drivable(px, py)) return false; } return true; };
+  return open(1, D.wid / 2) && open(-1, D.wid / 2) && (open(1, D.wid / 2 + U.wid + 1.8, U.len + 10) || open(-1, D.wid / 2 + U.wid + 1.8, U.len + 10)); // and room to swing out on the side he comes from
+}
+// The other one is making room, or drives round him: true as long as he is still at it and near the way this one wants to go.
+function letsGo(b, v) { const l = v.lets, w = b.vehicle(l.by), near = w.path && b.time < l.until && dist(v.x, v.y, w.x, w.y) < 25; if (near && (l.round ? (w.x - v.x) * Math.cos(v.heading) + (w.y - v.y) * Math.sin(v.heading) > -3 && offLane(laneOf(v, b.squad(v.squadId).def.vehicle, 1, 30, true), w.x, w.y).d < 7 : w.give && w.give.to === v.id)) return true; v.lets = null; return false; }
+// He stands aside. When the other is past, and whoever comes behind that one, he goes on to where he was sent.
+function madeWay(b, sq, v, D) {
+  const g = v.give; if (!v.final) { v.give = null; return; } const on = angleTo(v.x, v.y, v.final.x, v.final.y);
+  const u = b.time < g.until && b.vehicles.find(z => { if (z === v || z.gone || z.state !== 'ok' || !z.path || z.side !== v.side || (z.give && z.id !== g.to) || dist(z.x, z.y, v.x, v.y) > 90) return false; const Z = b.squad(z.squadId).def.vehicle, { d, a } = offLane(laneOf(z, Z, 1, 90, true), v.x, v.y); return d < (Z.len + D.len) / 2 + 0.5 && (z.id === g.to || (g.more && Math.cos(a - on) < 0.3)); });
+  if (u) { if (!g.told && !v.speed) { g.told = true; replan(b, b.squad(u.squadId), u); } return; } // he looks for the way past
+  if (b.budget.paths <= 0) return; b.budget.paths--; v.give = null; const way = vehiclePath(b, sq, v, v.final.x, v.final.y, sq.order.type === 'retreat'); if (way) { v.path = way; v.pi = 0; sq.order.path = way.map(p => ({ x: p.x, y: p.y })); }
 }
 function giveUp(b, sq, v) {
-  v.path = null; v.unstick = null; v.stuckN = 0; // he gets his full size back as soon as there is room for it
-  b.radio(sq, 'stuckveh', [`we cannot get the vehicle through to ${placeName(b, sq.order.x, sq.order.y)}`, 'this is too narrow for us, we are stopping here'], 'warn', { every: 20 });
+  v.path = null; v.unstick = null; v.give = null; v.stuckN = 0; // he gets his full size back as soon as there is room for it
+  if (sq.order.type !== 'retreat' && sq.order.type !== 'smoke') b.radio(sq, 'stuckveh', [`we cannot get the vehicle through to ${placeName(b, sq.order.x, sq.order.y)}`, 'this is too narrow for us, we are stopping here'], 'warn', seldom(b, sq, sq.order));
 }
-// The way ends well before the place he was sent to: a house, a wall, a gap that has been closed. Without a word that is a vehicle that stops for no reason. Whoever drives on in a moment, or stands behind somebody who is parked there, says nothing.
+// The way ends well before the place he was sent to: a house, a wall, a gap that has been closed. Without a word that is a vehicle that stops for no reason. Whoever drives on in a moment says nothing.
 const SHORT = 6; // metres, and twice that for a place in a line: nobody pointed at that one
+const toldNoWay = (sq, o) => sq.said.noway >= (o.startedAt || 0); // they said so when they set off
+// The same place again gets no second answer at once, another place does.
+function seldom(b, sq, o) { if (o.by === 'ai') return { every: 90 }; const p = sq.shortOf; sq.shortOf = { x: o.x, y: o.y }; return { every: p && dist(p.x, p.y, o.x, o.y) > SHORT ? Math.min(20, b.time - (o.startedAt || 0)) : 20, force: true }; }
 function stoppedShort(b, sq, v, o) {
-  if (v.state !== 'ok' || !v.final || sq.queue.length || !(ADVANCES.has(o.type) || o.type === 'defend' || o.type === 'ambush') || o.type === 'smoke' || o.type === 'retreat' || sq.settled || dist(v.x, v.y, o.x, o.y) <= SHORT * (o.line ? 2 : 1)) return;
-  v.final = null; b.radio(sq, 'stuckveh', [`we cannot get the vehicle any closer to ${placeName(b, o.x, o.y)}`, `the way ends here, we cannot drive on to ${placeName(b, o.x, o.y)}`], 'warn', o.by === 'ai' ? { every: 90 } : { every: 20, force: true });
+  if (v.state !== 'ok' || sq.queue.length || sq.settled) return;
+  if (o.type === 'retreat') { sq.shutAt = b.time; if (!toldNoWay(sq, o)) noWayOut(b, sq, o); return; }
+  if (!v.final || !(ADVANCES.has(o.type) || o.type === 'defend' || o.type === 'ambush') || o.type === 'smoke' || dist(v.x, v.y, o.x, o.y) <= SHORT * (o.line ? 2 : 1)) return;
+  v.final = null;
+  if (v.beside) b.radio(sq, 'beside', [`there is a vehicle at ${placeName(b, o.x, o.y)} already, we stop beside it`, `no room left at ${placeName(b, o.x, o.y)}, we stop next to it`], 'info', seldom(b, sq, o));
+  else b.radio(sq, 'stuckveh', [`we cannot get the vehicle any closer to ${placeName(b, o.x, o.y)}`, `the way ends here, we cannot drive on to ${placeName(b, o.x, o.y)}`], 'warn', seldom(b, sq, o));
 }
+// The same for people on foot: a wall that was not there when they set off, or a gap that is closed by now.
+// True when they set off once more: there is a way, they only lost it. Once, and not when a parked hull fills the way.
+function teamShort(b, sq, men, o) {
+  const end = sq.route && sq.route[sq.route.length - 1], shut = !end || !reachable(b.map, men[0].x, men[0].y, end.x, end.y);
+  if (o.type === 'retreat') { if (shut || dist(end.x, end.y, o.x, o.y) > 7) { sq.shutAt = b.time; if (!toldNoWay(sq, o)) noWayOut(b, sq, o); } return false; } // whoever gets out is gone by now
+  if (!end || sq.queue.length || sq.settled || !(ADVANCES.has(o.type) || o.type === 'defend' || o.type === 'ambush') || o.type === 'smoke' || toldNoWay(sq, o) || men.some(m => dist(m.x, m.y, end.x, end.y) <= SHORT * 2 + (ADVANCES.has(o.type) ? 0 : 4))) return false; // the man who came nearest counts: some of them lie wounded far behind, and who takes up positions stands up to 13 m from the spot
+  if (!shut && !o.again && o.by !== 'ai' && ADVANCES.has(o.type) && !men.some(m => { const u = vehicleAt(b, m.x, m.y, 3); return u && stays(b, u); })) { o.again = true; sq.needPlan = true; return true; }
+  b.radio(sq, 'noway', [`we cannot get any closer to ${placeName(b, o.x, o.y)}, we are staying here`, `the way to ${placeName(b, o.x, o.y)} is closed, we are staying here`], 'warn', { x: o.x, y: o.y, ...seldom(b, sq, o) }); return false;
+}
+function noWayOut(b, sq, o) { b.radio(sq, 'noout', b.sides[sq.side].withdrawing && sq.vehicleId && !sq.dismounted ? ['there is no way out from here for the vehicle'] : ['our way out is closed, we are staying here', `we cannot get out from ${placeName(b, sq.x, sq.y)}, we are staying here`], 'warn', { every: 40, force: true }); }
 function driveOff(b, sq, v) {
   for (const id of sq.soldierIds) { const s = b.soldier(id); if (onField(s) && s.crew) { s.state = 'gone'; s.targetId = null; } }
   v.gone = true; v.path = null; v.speed = 0; v.targetId = null; v.x = -60; v.y = -60; // parked off the map, nothing can see it there

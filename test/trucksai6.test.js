@@ -6,11 +6,13 @@ import { Battle } from '../src/tactical/battle.js';
 import { UNIT_TYPES } from '../src/data/units.js';
 import { spread } from '../src/ui/hand.js';
 
+// The other reason to leave at once, also in the middle of handing out: he stands where the enemy can hit him, shot at or not.
+const inSight = (b, q, v) => { const C = b.commanders[q.side], g = C.ground, wide = g.py.findIndex(y => y !== g.py[0]), size = g.px[1] - g.px[0]; return C.danger[Math.floor(v.y / size) * wide + Math.floor(v.x / size)] > 0.6 || C.foes.some(f => f.visible && !f.supply && Math.hypot(f.x - v.x, f.y - v.y) < 95 && b.map.los(v.x, v.y, f.x, f.y) > 0.1); };
 function drives(j, secs = 420) { // every order a truck gets, with what was true when it got it
   const spec = makeSpec(j); for (const side of ['blue', 'red']) if (!spec.forces[side].some(q => q.type === 'truck')) { const l = spec.forces[side], at = l.length - 1; l[at] = { ...l[at], type: 'truck', stores: 1, vehicle: { hp: 70 }, soldiers: l[at].soldiers.slice(0, 2) }; }
   const b = new Battle(spec), out = [], was = {}; for (const s of ['blue', 'red']) b.command(s, { type: 'delegate', on: true }); b.command('blue', { type: 'begin' });
   while (b.phase === 'live' && b.time < secs) { const serving = Object.fromEntries(b.squads.filter(q => q.def.stores).map(q => [q.id, q.serving])); b.step(); b.drainEvents();
-    for (const q of b.squads) if (q.def.stores && q.active && !q.dismounted) { /* a crew on foot is no truck */ const v = b.vehicle(q.vehicleId); if (was[q.id] && was[q.id] !== q.order && Number.isFinite(q.order.x)) out.push({ id: q.id, t: b.time, type: q.order.type, hop: Math.hypot(q.order.x - v.x, q.order.y - v.y), serving: serving[q.id], hot: q.contactUntil > b.time - 2 }); was[q.id] = q.order; } }
+    for (const q of b.squads) if (q.def.stores && q.active && !q.dismounted) { /* a crew on foot is no truck */ const v = b.vehicle(q.vehicleId); if (was[q.id] && was[q.id] !== q.order && Number.isFinite(q.order.x)) out.push({ id: q.id, t: b.time, type: q.order.type, hop: Math.hypot(q.order.x - v.x, q.order.y - v.y), serving: serving[q.id], hot: q.contactUntil > b.time - 2 || inSight(b, q, v) }); was[q.id] = q.order; } }
   return out;
 }
 test('a supply truck never hops about: few drives, each one worth starting the engine for, and not away from teams that fill up', () => {

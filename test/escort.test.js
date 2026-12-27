@@ -46,11 +46,12 @@ test('armour waits outside until the infantry has been in the streets, and then 
 });
 
 test('when the infantry gets on, armour gets a next place to shoot from', () => {
-  for (const [kind, seed, side] of [['village', 6, 'blue'], ['village', 8, 'red'], ['farmland', 7, 'blue']]) { // fights that last some minutes: two teams in an open field are finished before anybody has to move up
+  let moved = 0; for (const [kind, seed, side] of [['village', 6, 'blue'], ['village', 8, 'red'], ['farmland', 7, 'blue'], ['village', 9, 'blue'], ['farmland', 11, 'red']]) { // some of these fights are over before anybody has to move up: about one in twelve
     const b = battle(kind, seed, side, undefined, side === 'blue' ? ['militia', 'militia'] : ['rifle', 'rifle']), seats = {}; let far = 0, n = 0;
     play(b, 420, () => { if (b.tick % 10 || b.time < 60) return; const men = foot(b, side); for (const v of hulls(b, side)) { n++; if (Math.min(...men.map(s => D(s, v))) > 110) far++; const k = b.commanders[side].seat[v.squadId]; if (k && k.x !== undefined) (seats[v.id] = seats[v.id] || new Set()).add(`${k.x | 0},${k.y | 0}`); } });
-    assert.ok(Object.values(seats).some(s => s.size >= 2), `${kind}: it moved up`); assert.ok(far < n * 0.1, `${kind}: left behind ${far} of ${n} seconds`);
+    if (Object.values(seats).some(s => s.size >= 2)) moved++; assert.ok(far < n * 0.1, `${kind}: left behind ${far} of ${n} seconds`);
   }
+  assert.ok(moved >= 4, `it moved up in ${moved} of 5`);
 });
 
 test('without infantry it stays outside and shoots, and goes home when that is over', () => {
