@@ -90,7 +90,8 @@ test('an aircraft that comes down is seen by everybody, once, and its wreck stay
   const b = real({ attacker: 'blue' }), fx = new Effects(); b.visAt = () => false; const n = []; const blast = fx.blast.bind(fx); fx.blast = e => { n.push(e.kind); blast(e); };
   fx.consume([{ t: 'air', what: 'crash', id: 'a1', side: 'red', kind: 'gunship', x: 120, y: 90, z: 0, vis: true, time: 5 }, { t: 'explosion', x: 120, y: 90, r: 6, kind: 'vehicle', vis: true, time: 5 }], b); assert.deepEqual(n, ['vehicle']); assert.ok(fx.fires.has('a1'));
   fx.consume([{ t: 'air', what: 'crash', id: 'a2', side: 'red', kind: 'gunship', x: -20, y: 90, z: 0, vis: true, time: 5 }], b); assert.equal(n.length, 1, 'outside the field only smoke');
-  b.time = 5; const bv = new BattleView(b), before = picture(b, {}, { bv }).c.calls.length; b.crashes = [{ x: 60, y: 60, heading: 1, kind: 'gunship', side: 'red', time: 4 }, { x: 90, y: 60, heading: 1, kind: 'jet', side: 'blue', time: 4 }]; assert.ok(picture(b, {}, { bv }).c.calls.length > before + 6);
+  b.time = 5; const { bv } = picture(b), parts = [], wreck = bv.skies.wreck.bind(bv.skies); bv.skies.wreck = (ctx, xf, dpr, c) => { const k = ctx.calls.length; wreck(ctx, xf, dpr, c); parts.push([c.kind, ctx.calls.length - k]); }; b.crashes = [{ x: 60, y: 60, heading: 1, kind: 'gunship', side: 'red', time: 4 }, { x: 90, y: 60, heading: 1, kind: 'jet', side: 'blue', time: 4 }];
+  picture(b, {}, { bv, n: 1 }); assert.deepEqual(parts.map(q => q[0]), ['gunship', 'jet']); assert.ok(parts.every(q => q[1] >= 2), 'only the wrecks are counted: how much of the map has been painted by now depends on the clock');
   const late = new Effects(); late.battle = b; b.time = 20; late.update(0.05); assert.ok(late.fires.size === 2, 'and still burns for who comes later');
 });
 test('tracers climb past an aircraft and raise no dust, a burst comes round after round', () => {

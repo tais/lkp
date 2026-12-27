@@ -420,6 +420,7 @@ function stepOrder(b, sq) {
     const [p, q] = o.path; if (dist(sq.x, sq.y, p.x, p.y) < 5 || dist(sq.x, sq.y, q.x, q.y) < dist(p.x, p.y, q.x, q.y)) o.path.shift();
   }
   if (!there) return;
+  if (v) stoppedShort(b, sq, v, o);
   if (ADVANCES.has(o.type) && o.type !== 'smoke') b.finishOrder(sq);
   else if ((o.type === 'defend' || o.type === 'ambush' || o.type === 'hold') && !sq.settled) { sq.settled = true; o.path = null; if (o.type === 'hold') o.done = true; }
   if (sq.settled && sq.queue.length) b.finishOrder(sq);
@@ -711,6 +712,40 @@ function hullFits(b, v, D, x, y, h, crush, grow = 0) {
   }
   return true;
 }
+export const standsFree = (b, v, D, x, y, h) => hullFits(b, v, D, x, y, h, null); // for who puts vehicles on the map
+// How far two hulls lie in each other, 0 when they do not touch.
+function overlap(D, x, y, h, u, U) {
+  let deep = Infinity; for (const a of [h, h + Math.PI / 2, u.heading, u.heading + Math.PI / 2]) {
+    const c = Math.cos(a), s = Math.sin(a), r = (g, E) => (Math.abs(Math.cos(g - a)) * E.len + Math.abs(Math.sin(g - a)) * E.wid) / 2; deep = Math.min(deep, r(h, D) + r(u.heading, U) - Math.abs((u.x - x) * c + (u.y - y) * s)); if (deep <= 0) return 0;
+  }
+  return deep;
+}
+// Who backs away from danger does not look where the map ends. For him the edge is a wall: his hull may not stick out over it further than it does. Who follows a way, or needs room to turn, may let nose or tail hang over it, but no more.
+const leaves = (b, v, D, x, y, h) => (!!v.evade || !(v.path || v.unstick) || !b.map.inside(x, y)) && beyond(b.map, D, x, y, h) > beyond(b.map, D, v.x, v.y, v.heading);
+function beyond(map, D, x, y, h) { const c = Math.abs(Math.cos(h)), s = Math.abs(Math.sin(h)), L = D.len / 2 - 0.35, W = D.wid / 2 - 0.3, ex = c * L + s * W, ey = s * L + c * W; return Math.max(0, ex - x, x + ex - map.w, ey - y, y + ey - map.h); }
+// The corner of a wall in the flank used to hold a vehicle for good: it could not go on, not back, and not turn. Now the hull grinds along it and slides off to the other side, a few centimetres a tick and only
+// to where it fits. fx, fy: the step he wanted to take, h: the heading. False when something is in the way on both sides or in front, for that he has to back off. The same when it goes on for longer than a corner
+// takes: along a wall that does not end he would creep sideways for ever. He starts afresh when he is a few metres further on.
+const SLIDE = 1.5;
+function scrape(b, v, D, fx, fy, h, dt) {
+  if (v.slid >= SLIDE) return false; const map = b.map, c = Math.cos(h), s = Math.sin(h), L = D.len / 2 - 0.35 - v.squeeze, W = Math.max(0.5, D.wid / 2 - 0.3 - v.squeeze), n = Math.max(2, Math.ceil(L * 2 / 0.95)); let left = false, right = false;
+  for (let i = 0; i <= n; i++) for (const ly of [-W, W]) {
+    const lx = -L + 2 * L * i / n, px = v.x + fx + lx * c - ly * s, py = v.y + fy + lx * s + ly * c; if (px < 0 || py < 0 || px >= map.w || py >= map.h) continue;
+    const t = map.tiles[(py | 0) * map.w + (px | 0)], d = TILES[t]; if (d.veh === Infinity && !d.crush && !shoves(b, v, D, t, px, py)) { if (ly < 0) left = true; else right = true; }
+  }
+  if (left === right) return false;
+  const k = (left ? 0.8 : -0.8) * dt;
+  for (const f of fx || fy ? [1, 0] : [1]) {
+    const x = v.x + fx * f - s * k, y = v.y + fy * f + c * k, crush = []; if (!hullFits(b, v, D, x, y, h, crush) || leaves(b, v, D, x, y, h) || against(b, v, D, x, y, h)) continue;
+    v.x = x; v.y = y; v.heading = h; v.slid += Math.abs(k); v.slidAt = { x, y }; v.speed *= 0.9; if (crush.length) flatten(b, v, D, crush); if (!f) v.stuck += dt; return true; // only sideways is no way to get anywhere
+  }
+  return false;
+}
+// Nobody is pushed aside with the flank: would he touch another vehicle there, or lie deeper in it than he does now?
+const against = (b, v, D, x, y, h) => b.vehicles.some(u => { if (u === v || u.gone || u.state === 'destroyed' || Math.abs(u.x - x) + Math.abs(u.y - y) > 16) return false; const U = b.squad(u.squadId).def.vehicle, z = overlap(D, x, y, h, u, U); return z > 0 && z > overlap(D, v.x, v.y, v.heading, u, U); });
+// Another squeeze puts the points that are looked at in other places, and then the corner beside him may lie under one of them. Whoever does not fit where he stands may drive off through anything, so he only takes a size that fits here.
+const TIGHTER = [0.3, 0.35, 0.4, 0.45, 0.5, 0.6, 0.7, 0.8, 0.9, 0.25, 0.2, 0.15, 0.1]; // the usual step first
+function resize(b, v, D, to) { const was = v.squeeze; v.squeeze = clamp(to, 0, 0.9); if (hullFits(b, v, D, v.x, v.y, v.heading, null)) return true; v.squeeze = was; return false; }
 function flatten(b, v, D, tiles) {
   let slow = 1;
   for (let i = 0; i < tiles.length; i += 2) {
@@ -786,7 +821,7 @@ function moveVehicle(b, v, sq, dt) {
     }
     if (v.path && !idle) {
       const last = v.pi >= v.path.length - 1; let w = v.path[v.pi], d = dist(v.x, v.y, w.x, w.y);
-      if (last ? d < 1.6 : d < Math.max(3, Math.abs(v.speed) * 0.55)) {
+      if (last ? d < 1.6 : d < Math.max(3, Math.abs(v.speed) * 0.55) && mayTurn(b, v, D, w, d, v.path[v.pi + 1])) {
         if (last) { v.path = null; v.speed *= 0.5; } else { v.pi++; w = v.path[v.pi]; d = dist(v.x, v.y, w.x, w.y); }
       }
       if (v.path) {
@@ -814,7 +849,7 @@ function moveVehicle(b, v, sq, dt) {
     if (gap < 1.1) { top = 0; v.waited += dt; } else { if (gap < 7) top = Math.min(top, 1 + gap * 0.45); v.waited = Math.max(0, v.waited - dt * 0.5); }
     if (v.waited > 3.5) {
       v.waited = 0; v.stuckN++;
-      if (v.path && v.final && dist(v.x, v.y, v.final.x, v.final.y) < 12) v.path = null; // close enough, somebody is parked on it
+      if (v.path && v.final && dist(v.x, v.y, v.final.x, v.final.y) < 12) v.path = v.final = null; // close enough, somebody is parked on it
       else if (v.stuckN > 6) giveUp(b, sq, v);
       else { if (v.evade) v.evade = null; replan(b, sq, v, v.behind); v.unstick = { until: now + 1.1, dir: -dir }; }
     }
@@ -822,10 +857,11 @@ function moveVehicle(b, v, sq, dt) {
 
   const goal = top * dir, rate = Math.sign(goal) === Math.sign(v.speed) && Math.abs(goal) > Math.abs(v.speed) ? D.accel : D.accel * 2.4;
   v.speed += clamp(goal - v.speed, -rate * dt, rate * dt);
+  const behind = want !== null && Math.cos(angleDiff(v.heading, want)) < 0, back = behind && v.stuckN < 4; let slid = false; // who has to turn round backs off or swings out, he does not slide. And once in a tick, for the turn or for the way on
   if (want !== null) {
     const grip = D.tracked ? 1 : clamp(Math.abs(v.speed) / 2.2, 0, 1), h = turnToward(v.heading, v.heading + angleDiff(v.heading, want), D.turn * grip * dt);
     if (h !== v.heading) { // who stands on a stump already may turn off it, just as he may drive off it
-      const crush = []; if (hullFits(b, v, D, v.x, v.y, h, crush) || !hullFits(b, v, D, v.x, v.y, v.heading, null)) { v.heading = h; if (crush.length) flatten(b, v, D, crush); } else v.wedged = true;
+      const crush = []; if (hullFits(b, v, D, v.x, v.y, h, crush) || !hullFits(b, v, D, v.x, v.y, v.heading, null)) { v.heading = h; if (crush.length) flatten(b, v, D, crush); } else if (!back && scrape(b, v, D, 0, 0, h, dt)) slid = true; else v.wedged = true;
     }
     if (v.heading > Math.PI) v.heading -= Math.PI * 2; else if (v.heading < -Math.PI) v.heading += Math.PI * 2;
   }
@@ -833,25 +869,37 @@ function moveVehicle(b, v, sq, dt) {
   if (Math.abs(v.speed) > 0.03) {
     const nx = v.x + Math.cos(v.heading) * v.speed * dt, ny = v.y + Math.sin(v.heading) * v.speed * dt, crush = [];
     if (v.push && !pushAside(b, v, D, b.vehicle(v.push), dir, dt)) { blocked = true; v.speed = 0; }
-    else if (hullFits(b, v, D, nx, ny, v.heading, crush) || !hullFits(b, v, D, v.x, v.y, v.heading, null)) { v.x = nx; v.y = ny; if (crush.length) flatten(b, v, D, crush); runOver(b, v, D); }
-    else { blocked = true; v.speed = 0; }
+    else if (leaves(b, v, D, nx, ny, v.heading)) { blocked = true; v.speed = 0; }
+    else if (hullFits(b, v, D, nx, ny, v.heading, crush) || !hullFits(b, v, D, v.x, v.y, v.heading, null)) { v.x = nx; v.y = ny; if (v.slid && dist(v.x, v.y, v.slidAt.x, v.slidAt.y) > 3) v.slid = 0; if (crush.length) flatten(b, v, D, crush); runOver(b, v, D); }
+    else if (back || (!slid && !scrape(b, v, D, nx - v.x, ny - v.y, v.heading, dt))) { blocked = true; v.speed = 0; }
   }
-  // Wedged against something: back off, look for another way, and in the end say so.
-  if ((top > 0 && blocked) || (want !== null && v.path && v.wedged && Math.abs(v.speed) < 0.4)) v.stuck += dt * (blocked ? 3 : 1); else v.stuck = Math.max(0, v.stuck - dt * 0.4);
+  // Wedged against something: back off, look for another way, and in the end say so. Who cannot turn round beside a wall is wedged as well, although he still rolls: every metre takes him further away.
+  if ((top > 0 && blocked) || (want !== null && v.path && v.wedged && (behind || Math.abs(v.speed) < 0.4))) v.stuck += dt * (blocked ? 3 : 1); else v.stuck = Math.max(0, v.stuck - dt * 0.4);
   v.wedged = false;
   if (v.stuck > 0.9) {
-    v.stuck = 0; v.stuckN++; v.squeeze = Math.min(0.9, v.squeeze + 0.3);
+    v.stuck = 0; v.stuckN++; if (v.stuckN > 3) v.slid = Math.min(v.slid, SLIDE - 0.7); if (!TIGHTER.some(k => resize(b, v, D, v.squeeze + k))) v.squeeze = Math.min(0.9, v.squeeze + 0.3); // no size fits: he stands on something, and may get off it
     const room = !blocked && want !== null ? roomToTurn(b, v, D, want) : null;
+    const still = v.stuckN > 5 && v.stuckN < 10; if (still) replan(b, sq, v, { x: v.x + Math.cos(v.heading) * dir * 2, y: v.y + Math.sin(v.heading) * dir * 2, r: 5 }); // too tight for this hull, whatever the map says: if there is another way, he takes it
     if (v.evade) v.evade = null; else if (v.stuckN > 9) giveUp(b, sq, v);
+    else if (still && v.unstick) v.unstick = null; // he cannot back off either, so he tries it from here
     else if (room) v.unstick = { until: now + 0.5 + room.far / (D.speed * 0.3), dir: room.dir };
     else v.unstick = { until: now + 0.7 + v.stuckN * 0.2, dir: v.unstick ? -v.unstick.dir : -dir };
   }
-  if (v.stuckN === 0) v.squeeze = Math.max(0, v.squeeze - 0.05 * dt);
+  if (v.stuckN === 0 && v.squeeze > 0) resize(b, v, D, v.squeeze - 0.05 * dt);
 
   if (o.type === 'retreat' && !idle) {
     const e = b.sides[v.side].edge, m = b.map, near = D.len / 2 + 1;
     if (e === 'west' ? v.x < near : e === 'east' ? v.x > m.w - near : e === 'north' ? v.y < near : v.y > m.h - near) driveOff(b, sq, v);
   }
+}
+// A waypoint need not be touched, but whoever turns off before it drives a line that nobody has looked at, and catches the corner of the house with his flank. So only when he is
+// as good as there, or beside it, or his nose is against something, or when the hull can swing round here and the first bit of the new line is free.
+function mayTurn(b, v, D, w, d, to) {
+  const a = angleTo(v.x, v.y, w.x, w.y); if (d < 1 || Math.abs(Math.cos(a - v.heading)) < 0.35 || !hullFits(b, v, D, v.x + Math.cos(a) * 0.5, v.y + Math.sin(a) * 0.5, v.heading, null)) return true;
+  const h = angleTo(v.x, v.y, to.x, to.y), off = angleDiff(v.heading, h), n = Math.ceil(Math.abs(off) / 0.4), c = Math.cos(h), s = Math.sin(h), far = Math.min(dist(v.x, v.y, to.x, to.y), D.len + 2);
+  for (let i = 1; i <= n; i++) if (!hullFits(b, v, D, v.x, v.y, v.heading + off * i / n, null)) return false;
+  for (let r = 1; r < far; r++) if (!hullFits(b, v, D, v.x + c * r, v.y + s * r, h, null)) return false;
+  return true;
 }
 // Wedged between two walls: how far must we roll, and which way, before the hull can swing round?
 function roomToTurn(b, v, D, want) {
@@ -871,8 +919,14 @@ function replan(b, sq, v, around = null) {
   if (way) { v.path = way; v.pi = 0; sq.order.path = way.map(p => ({ x: p.x, y: p.y })); }
 }
 function giveUp(b, sq, v) {
-  v.path = null; v.unstick = null; v.stuckN = 0; v.squeeze = 0;
+  v.path = null; v.unstick = null; v.stuckN = 0; // he gets his full size back as soon as there is room for it
   b.radio(sq, 'stuckveh', [`we cannot get the vehicle through to ${placeName(b, sq.order.x, sq.order.y)}`, 'this is too narrow for us, we are stopping here'], 'warn', { every: 20 });
+}
+// The way ends well before the place he was sent to: a house, a wall, a gap that has been closed. Without a word that is a vehicle that stops for no reason. Whoever drives on in a moment, or stands behind somebody who is parked there, says nothing.
+const SHORT = 6; // metres, and twice that for a place in a line: nobody pointed at that one
+function stoppedShort(b, sq, v, o) {
+  if (v.state !== 'ok' || !v.final || sq.queue.length || !(ADVANCES.has(o.type) || o.type === 'defend' || o.type === 'ambush') || o.type === 'smoke' || o.type === 'retreat' || sq.settled || dist(v.x, v.y, o.x, o.y) <= SHORT * (o.line ? 2 : 1)) return;
+  v.final = null; b.radio(sq, 'stuckveh', [`we cannot get the vehicle any closer to ${placeName(b, o.x, o.y)}`, `the way ends here, we cannot drive on to ${placeName(b, o.x, o.y)}`], 'warn', o.by === 'ai' ? { every: 90 } : { every: 20, force: true });
 }
 function driveOff(b, sq, v) {
   for (const id of sq.soldierIds) { const s = b.soldier(id); if (onField(s) && s.crew) { s.state = 'gone'; s.targetId = null; } }

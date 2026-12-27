@@ -15,11 +15,11 @@ import { stepAir, inbound, helicopterWaits, airThreat } from './air.js';
 import { TUBES, tubeOf, makeTubes, retube, fill, missionsLeft, firedBy, reloadOf, spreadOf, eagerly } from './tubes.js';
 import { stepStores } from './stores.js';
 import { generateMap } from './mapgen.js';
-import { findPath, nearestOpen, findCover } from './path.js';
+import { findPath, nearestOpen, findCover, reachable } from './path.js';
 import { initIntel, stepIntel } from './intel.js';
 import { createCommander } from './ai.js';
 import { Recorder } from './replay.js';
-import { stepMovement, planOrder, pickSpots, clearWalk, inZone, menOf, crewed, centre, vehicleAt, threatFor, EDGE_ANGLE } from './movement.js';
+import { stepMovement, planOrder, pickSpots, clearWalk, inZone, menOf, crewed, centre, vehicleAt, threatFor, standsFree, EDGE_ANGLE } from './movement.js';
 import { stepCombat, stepProjectiles, explode, addSmoke, abandon, newWeapon, weaponValue, vehicleAmmo, helpless, friendsNear } from './combat.js';
 import { stepMorale, onField, placeName, describeCause, updateStatus, SHAKEN_BELOW } from './morale.js';
 
@@ -340,7 +340,7 @@ export class Battle {
     }
     for (const sq of list) {
       const o = offset.get(sq.id), tx = clamp((Number.isFinite(x) ? x : sq.x) + (o ? o.x : 0), 0.6, this.map.w - 0.6), ty = clamp((Number.isFinite(y) ? y : sq.y) + (o ? o.y : 0), 0.6, this.map.h - 0.6);
-      const order = { type, by, x: tx, y: ty, contactId: contact ? contact.id : null, facing, path: null, goCode, issuedAt: this.time }; if (hull) order.hull = hull;
+      const order = { type, by, x: tx, y: ty, contactId: contact ? contact.id : null, facing, path: null, goCode, issuedAt: this.time }; if (hull) order.hull = hull; if (o) order.line = true; // a place of his own beside the others, that nobody pointed at
       const last = sq.queue.length ? sq.queue[sq.queue.length - 1] : sq.order;
       if (cmd.queue && (!sq.order.done || sq.waiting) && !(sq.settled && !sq.waiting)) {
         if (by !== 'ai') this._sketch(sq, order, last);
@@ -1053,7 +1053,7 @@ export class Battle {
       const v = {
         id: vid, squadId: id, side, type: roster.type, x: 0, y: 0, heading: 0, turret: 0, speed: 0, hp: D.hp * clamp(state.hp, 0.05, 1), maxHp: D.hp, startHp: D.hp * clamp(state.hp, 0.05, 1), state: state.immobile ? 'immobile' : 'ok', weapons: D.weapons.map(k => newWeapon(k, ammo)),
         reactive: kits.includes('reactive'), firingUntil: -9, targetId: null, smokes: D.armor.side > 15 ? 2 : 0, gone: false,
-        path: null, pi: 0, final: null, advance: null, evade: null, unstick: null, shun: null, stuck: 0, stuckN: 0, squeeze: 0, waited: 0, wedged: false, backing: false, behind: null, lookAt: 0, react: 0, since: 0, aim: null, lastAim: null, lastHitBy: null, killedBy: null, killCause: null, lamedBy: null, leaveTries: 0,
+        path: null, pi: 0, final: null, advance: null, evade: null, unstick: null, shun: null, stuck: 0, stuckN: 0, squeeze: 0, slid: 0, slidAt: null, waited: 0, wedged: false, backing: false, behind: null, lookAt: 0, react: 0, since: 0, aim: null, lastAim: null, lastHitBy: null, killedBy: null, killCause: null, lamedBy: null, leaveTries: 0,
       };
       this.vehicles.push(v); this.index.vehicles[vid] = v; sq.vehicleId = vid; sq.ammo = vehicleAmmo(v);
     }
@@ -1064,12 +1064,12 @@ export class Battle {
   _stand(sq, x, y, facing, zone = null) { // with a zone nobody ends up outside it, as long as there is room
     const v = sq.vehicleId && this.vehicle(sq.vehicleId), m = this.map;
     if (v) {
-      const D = sq.def.vehicle; let at = null, out = null;
-      for (let k = 0; k < 60 && !at; k++) { // step aside when somebody is parked there already
+      const D = sq.def.vehicle; let at = null, out = null, tight = null;
+      for (let k = 0; k < 60 && !at && (!tight || k * 0.7 < tight.r + 12); k++) { // step aside when somebody is parked there already, or when nose or tail would stand in a tree or a container and there is a free place close by
         const a = k * 2.4, r = k * 0.7, p = nearestOpen(m, clamp(x + Math.cos(a) * r, 1, m.w - 1), clamp(y + Math.sin(a) * r, 1, m.h - 1), 'veh', 10, D.wid);
-        if (p && !this.vehicles.some(u => u !== v && !u.gone && u.state !== 'destroyed' && this.squad(u.squadId).size && (u.x || u.y) && dist(u.x, u.y, p.x, p.y) < (D.len + this.squad(u.squadId).def.vehicle.len) / 2 + 0.8)) { if (!zone || inZone(zone, p)) at = p; else out = out || p; }
+        if (p && !this.vehicles.some(u => u !== v && !u.gone && u.state !== 'destroyed' && this.squad(u.squadId).size && (u.x || u.y) && dist(u.x, u.y, p.x, p.y) < (D.len + this.squad(u.squadId).def.vehicle.len) / 2 + 0.8)) { if (zone && !inZone(zone, p)) out = out || p; else if (!standsFree(this, v, D, p.x, p.y, facing)) tight = tight || { ...p, r }; else if (!tight || (dist(p.x, p.y, tight.x, tight.y) < 12 && reachable(m, tight.x, tight.y, p.x, p.y, 'veh', D.wid))) at = p; }
       }
-      at = at || out || { x, y }; v.x = at.x; v.y = at.y; v.heading = facing; v.turret = facing; v.speed = 0; v.path = null;
+      at = at || tight || out || { x, y }; v.x = at.x; v.y = at.y; v.heading = facing; v.turret = facing; v.speed = 0; v.path = null;
     } else {
       const men = menOf(this, sq); let at = nearestOpen(m, x, y, 'inf', 14) || { x, y };
       for (let k = 1; zone && k < 90 && !inZone(zone, at); k++) { const a = k * 2.4, r = Math.sqrt(k) * 2.2, q = nearestOpen(m, clamp(x + Math.cos(a) * r, zone.x, zone.x + zone.w), clamp(y + Math.sin(a) * r, zone.y, zone.y + zone.h), 'inf', 2); if (q && inZone(zone, q)) at = q; }

@@ -103,5 +103,5 @@ test('the first rounds at a man just found go wide, then they have the range', (
   assert.ok(fresh < known * 0.75, `${fresh} at first against ${known}`); assert.ok(near > nearKnown * 0.8, `close by it makes no difference: ${near} against ${nearKnown}`);
 });
 test('a save of round five opens, and its battles start again', () => {
-  const o = JSON.parse(JSON.stringify(pack({ world: createWorld(3, { size: 'small' }) }))); assert.equal(o.rules, 9); assert.equal(openSave(JSON.stringify(o)).sameRules, true); o.rules = 5; assert.equal(openSave(JSON.stringify(o)).sameRules, false);
+  const o = JSON.parse(JSON.stringify(pack({ world: createWorld(3, { size: 'small' }) }))); assert.equal(o.rules, 10); assert.equal(openSave(JSON.stringify(o)).sameRules, true); o.rules = 5; assert.equal(openSave(JSON.stringify(o)).sameRules, false);
 });
